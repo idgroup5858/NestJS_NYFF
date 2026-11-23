@@ -4,12 +4,13 @@
  */
 import type { Branch } from '../../src/branches/branch.entity';
 import type { Warehouse } from '../../src/branches/warehouse.entity';
-import type { IngredientGroup, Role, StockUnit } from '../../src/common/enums';
+import type { Role, StockUnit } from '../../src/common/enums';
 import type { LatLng, LocalizedText } from '../../src/common/types';
 import { toBase } from '../../src/domain/units';
 import type { Category } from '../../src/menu/category.entity';
 import type { Product } from '../../src/menu/product.entity';
 import type { User } from '../../src/users/user.entity';
+import type { IngredientGroup } from '../../src/warehouse/ingredient-group.entity';
 import type { Ingredient } from '../../src/warehouse/ingredient.entity';
 import type { StockItem } from '../../src/warehouse/stock-item.entity';
 
@@ -121,8 +122,24 @@ type IngredientRow = [
   min: number,
 ];
 
+/**
+ * Ombor guruhlari — migratsiya `IngredientGroups` yozadiganlar bilan bir xil (demo hamma jadvalni tozalaydi):
+ * `[id, nom, ikonka, kioskdagi tarkibda ko'rinadimi]`.
+ */
 // prettier-ignore
-const INGREDIENT_GROUPS: [IngredientGroup, IngredientRow[]][] = [
+const GROUPS: [string, LocalizedText, string, boolean][] = [
+  ['bread', t('Non', 'Хлеб', 'Bread'), 'bread', true],
+  ['meat', t("Go'sht va tuxum", 'Мясо и яйца', 'Meat & eggs'), 'cut-of-meat', true],
+  ['vegetables', t('Sabzavotlar', 'Овощи', 'Vegetables'), 'tomato', true],
+  ['sauces', t('Souslar', 'Соусы', 'Sauces'), 'canned-food', true],
+  ['drinks', t('Ichimliklar', 'Напитки', 'Drinks'), 'cup-with-straw', true],
+  ['coffee', t('Kofe va choy', 'Кофе и чай', 'Coffee & tea'), 'hot-beverage', true],
+  ['cleaning', t("Xo'jalik va tozalash", 'Хозтовары и уборка', 'Cleaning & supplies'), 'sponge', false],
+  ['other', t('Boshqa', 'Прочее', 'Other'), 'basket', false],
+];
+
+// prettier-ignore
+const INGREDIENT_GROUPS: [string, IngredientRow[]][] = [
   ['bread', [
     ['bun-burger', t('Burger noni', 'Булочка для бургера', 'Burger bun'), 'pcs', 2500, 600, 120, 40],
     ['bun-hotdog', t('Hot-dog noni', 'Булочка для хот-дога', 'Hot dog bun'), 'pcs', 1800, 500, 100, 30],
@@ -357,6 +374,7 @@ export interface DemoBase {
   users: (Omit<User, 'pinHash' | 'failedPinAttempts' | 'pinLockedUntil'> & { pin: string })[];
   categories: Category[];
   products: Product[];
+  ingredientGroups: IngredientGroup[];
   ingredients: Ingredient[];
   stock: StockItem[];
 }
@@ -406,6 +424,13 @@ export function buildBase(now: Date): DemoBase {
       kitchen: !READY_DRINKS.has(id),
       truck: false,
       dineInOnly: false,
+    })),
+    ingredientGroups: GROUPS.map(([id, name, icon, inComposition], index) => ({
+      id,
+      name,
+      icon: `/images/icons/${icon}.png`,
+      sortOrder: index + 1,
+      inComposition,
     })),
     ingredients: INGREDIENT_GROUPS.flatMap(([group, rows]) =>
       rows.map(([id, name, unit, price]): Ingredient => ({

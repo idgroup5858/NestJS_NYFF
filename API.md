@@ -105,11 +105,11 @@ ruxsati kerak (`android:usesCleartextTraffic="true"` yoki `network_security_conf
   — **yuborilsa ham e'tiborga olinmaydi**: xodim — tokendan, filial — tokendan, narx — bazadan. Kiosk va TV da esa
   filial — so'rovdagi `branchId` (majburiy; shu filialning TV / kiosk kodi bilan).
 - **HTTP statuslar** — bitta qoida: yangi yozuv yaratish (`POST /orders`, `/kiosk/orders`, `/mobile/orders`,
-  `/purchases`, `/transfers`, `/productions`, `/branches`, `/categories`, `/products`, `/ingredients`, `/users`, `/expenses`) —
-  `201`; amal (`login`, `admin-login`, `courier-login`, `unlock`, `confirm` / `ready` / `reopen` / `cancel`, smenani ochish / yopish, eski kirimni
+  `/purchases`, `/transfers`, `/productions`, `/branches`, `/categories`, `/products`, `/ingredients`, `/ingredient-groups`,
+  `/users`, `/expenses`) — `201`; amal (`login`, `admin-login`, `courier-login`, `unlock`, `confirm` / `ready` / `reopen` / `cancel`, smenani ochish / yopish, eski kirimni
   tasdiqlash / rad etish) va `GET` / `PATCH` / `PUT` — `200`; tanasiz natija — `204`: `PUT /auth/pin`, `PUT /auth/password`,
-  `POST /categories/:id/move`, `POST /products/:id/move`, barcha `DELETE` (`/branches`, `/categories`, `/products`,
-  `/ingredients`, `/users`, `/expenses`).
+  `POST /categories/:id/move`, `POST /products/:id/move`, `POST /ingredient-groups/:id/move`, barcha `DELETE` (`/branches`,
+  `/categories`, `/products`, `/ingredients`, `/ingredient-groups`, `/users`, `/expenses`).
 - **Bo'sh tana yo'q**: `200` javobda tana doim JSON obyekt — "yo'q" qiymat ichida keladi: `GET /shifts/current` →
   `{ shift: Shift | null }` (Retrofit / Moshi bo'sh tanada yiqilmasin).
 
@@ -407,7 +407,7 @@ Menyu — tanlangan filialniki.
 
 - Faqat faol kategoriyalar va shu filialda sotuvdagi faol taomlar (filialda vaqtincha sotuvdan olinganlari chiqmaydi);
   sotuvdagi taomi yo'q kategoriya chiqmaydi. Tartib — `sortOrder` bo'yicha (javobda tartiblangan).
-- `composition` — tarkib (retseptdagi mahsulot nomlari; `cleaning` va `other` guruhidagilarsiz — qadoq, yog', ziravor chiqmasin). Grammlar berilmaydi.
+- `composition` — tarkib (retseptdagi mahsulot nomlari; tarkibda ko'rinmaydigan ombor guruhlaridagilarsiz — qadoq, yog', ziravor chiqmasin: `IngredientGroup.inComposition: false`, boshida `cleaning` va `other`, 2026-11-23 dan admin belgilaydi). Grammlar berilmaydi.
 - Narx barcha filiallarda bir xil, lekin taomlar ro'yxati filialga bog'liq (biror taom bitta filialda vaqtincha
   sotilmasligi mumkin) — filial o'zgarsa menyuni qayta oling.
 - Savatdagi jami — faqat ko'rsatish uchun; haqiqiy summa — javobdagi `order.total`.
@@ -847,9 +847,17 @@ type ShiftWithSummary = Shift & { summary: ShiftSummary }
 
 ```ts
 type StockUnit = 'kg' | 'l' | 'pcs'
-type IngredientGroup = 'bread' | 'meat' | 'vegetables' | 'sauces' | 'drinks' | 'coffee' | 'cleaning' | 'other'
+// Ombor guruhi (2026-11-23 dan admin boshqaradi; avval qattiq yozilgan 8 tasi o'sha id lar bilan qoldi: bread, meat,
+// vegetables, sauces, drinks, coffee, cleaning, other). "other" ("Boshqa") o'chirilmaydi — o'chirilgan guruh mahsulotlari shunga o'tadi
+interface IngredientGroup {
+  id: string; name: LocalizedText
+  icon: string                     // ikonka manzili (web ilovadagi to'plamdan: '/images/icons/bread.png'); '' — ikonkasiz
+  sortOrder: number                // omborda guruhlar shu tartibda
+  inComposition: boolean           // false — guruhdagi mahsulotlar kioskdagi taom tarkibida (composition) ko'rinmaydi
+}
 interface Ingredient {
-  id: string; name: LocalizedText; group: IngredientGroup
+  id: string; name: LocalizedText
+  group: string                    // IngredientGroup.id
   unit: StockUnit                  // tahrirda faqat admin o'zgartiradi; qoldiq, retsept, hujjatlardagi sonlar o'zgarmaydi
   packSize: number | null          // qadoq hajmi asosiy birlikda (600 — 1 dona = 600 g); null — qadoqsiz. O'zgartirsa bo'ladi
   lastPrice: number | null         // oxirgi kirimdagi 1 kg / l / dona narxi (qadoqli — 1 dona narxi)
@@ -1077,7 +1085,7 @@ uni kutmaydi.
 ### 7.6 Ombor
 
 Hammasi — `admin` va `supplier`; faqat `admin`: birlikni o'zgartirish, norma va pishganda chiqishi (2026-11-19),
-`GET /ingredients/:id/usage`, qoldiqni 0 ga tushirish, eski kirimni tasdiqlash / rad etish. Narx (`lastPrice`) va qoldiqni qo'lda yozish — ikkalasi ham (2026-11-15). 2026-11-08 dan kirim **tasdiqsiz**:
+`GET /ingredients/:id/usage`, qoldiqni 0 ga tushirish, eski kirimni tasdiqlash / rad etish, guruhlarni boshqarish (2026-11-23; o'qish — ikkalasi ham). Narx (`lastPrice`) va qoldiqni qo'lda yozish — ikkalasi ham (2026-11-15). 2026-11-08 dan kirim **tasdiqsiz**:
 narxi bilan darhol omborga qo'shiladi va ulangan admin Telegram chatlariga "📦 Yangi kirim" xabari ketadi (mahsulot,
 miqdor, 1 birlik narxi, qator summasi, kirim summasi, ombor, kim kiritdi; normasi bor mahsulotda — "omborga: Go'sht
 34,5 kg, Qanot 5 kg").
@@ -1085,9 +1093,14 @@ miqdor, 1 birlik narxi, qator summasi, kirim summasi, ombor, kim kiritdi; normas
 | Metod va yo'l | So'rov | Javob | Xatolar |
 |---|---|---|---|
 | `GET /warehouses` | | `Warehouse[]` (markaziy birinchi) | |
+| `GET /ingredient-groups` | | `IngredientGroup[]` (`sortOrder` bo'yicha) | |
+| `POST /ingredient-groups` | faqat admin: `{ name: LocalizedText, icon: string ≤255, inComposition: boolean }` | `201 IngredientGroup` (oxiriga qo'shiladi, id — `grp_…`) | `name_required`, `invalid_input` |
+| `PATCH /ingredient-groups/:id` | faqat admin, xuddi shunday (to'liq) | `IngredientGroup` | `not_found`, `name_required`, `invalid_input` |
+| `DELETE /ingredient-groups/:id` | faqat admin | `204` — ichidagi mahsulotlar (faol bo'lmaganlari ham) `other` ga o'tadi (web buni tasdiqlash oynasida aytadi) | `not_found`, `invalid_input` (`detail: other` — "Boshqa" o'chirilmaydi) |
+| `POST /ingredient-groups/:id/move` | faqat admin: `{ direction: -1 \| 1 }` (−1 — yuqoriga) | `204`; chetda bo'lsa o'zgarmaydi | `not_found` |
 | `GET /ingredients` | | `Ingredient[]` (guruh, id bo'yicha) | |
-| `POST /ingredients` | `{ name: LocalizedText, group: IngredientGroup, unit: StockUnit, active: boolean, packSize?: number \| null, lastPrice?: number \| null, consumable?: boolean, yieldNorm?: YieldNorm \| null, cookYield?: number \| null }` (`consumable` berilmasa — `false`, `yieldNorm` / `cookYield` — `null`) | `201 Ingredient` | `name_required`, `invalid_price`, `invalid_qty` (`packSize`, `cookYield`, `yieldNorm`), `invalid_input` (`consumable` boolean emas; norma yoki pishish noto'g'ri — pastda), `forbidden` (ta'minotchi norma / pishish yubordi), `not_found` (normadagi mahsulot) |
-| `PATCH /ingredients/:id` | `{ name, group, active, unit?: StockUnit, packSize?: number \| null, lastPrice?: number \| null, consumable?: boolean, yieldNorm?: YieldNorm \| null, cookYield?: number \| null }` — `unit` / `consumable` / `yieldNorm` / `cookYield` berilmasa (yoki o'sha qiymat) — o'zgarmaydi (pastda) | `Ingredient` | `not_found`, `name_required`, `invalid_price`, `invalid_qty` (`packSize`, `cookYield`, `yieldNorm`), `forbidden` (ta'minotchi boshqa birlik / norma / pishish yubordi), `pending_purchase`, `invalid_input` (`unit` ro'yxatda yo'q; norma yoki pishish noto'g'ri; boshqa normada chiqish bo'lgan mahsulot birligi kg / l ↔ dona — `detail: yieldNorm`) |
+| `POST /ingredients` | `{ name: LocalizedText, group: string (IngredientGroup.id), unit: StockUnit, active: boolean, packSize?: number \| null, lastPrice?: number \| null, consumable?: boolean, yieldNorm?: YieldNorm \| null, cookYield?: number \| null }` (`consumable` berilmasa — `false`, `yieldNorm` / `cookYield` — `null`) | `201 Ingredient` | `name_required`, `invalid_price`, `invalid_qty` (`packSize`, `cookYield`, `yieldNorm`), `invalid_input` (`consumable` boolean emas; norma yoki pishish noto'g'ri — pastda; guruh yo'q — `detail: group`), `forbidden` (ta'minotchi norma / pishish yubordi), `not_found` (normadagi mahsulot) |
+| `PATCH /ingredients/:id` | `{ name, group, active, unit?: StockUnit, packSize?: number \| null, lastPrice?: number \| null, consumable?: boolean, yieldNorm?: YieldNorm \| null, cookYield?: number \| null }` — `unit` / `consumable` / `yieldNorm` / `cookYield` berilmasa (yoki o'sha qiymat) — o'zgarmaydi (pastda) | `Ingredient` | `not_found`, `name_required`, `invalid_price`, `invalid_qty` (`packSize`, `cookYield`, `yieldNorm`), `forbidden` (ta'minotchi boshqa birlik / norma / pishish yubordi), `pending_purchase`, `invalid_input` (`unit` ro'yxatda yo'q; norma yoki pishish noto'g'ri; boshqa normada chiqish bo'lgan mahsulot birligi kg / l ↔ dona — `detail: yieldNorm`; guruh yo'q — `detail: group`) |
 | `GET /ingredients/:id/usage` | faqat admin | `{ products: { id, name: LocalizedText, qty }[], stock: { warehouseId, qty, minQty }[], purchases, pendingPurchases, transfers, productions }` — retseptida bor taomlar (`qty` — 1 porsiyaga, asosiy birlikda; nom bo'yicha), qoldig'i ≠ 0 yoki chegarasi bor omborlar (asosiy birlikda), kirim / eski kutayotgan kirim / ko'chirish / tayyorlashlar soni (`productions` — 2026-11-18: tayyorlangan yoki sarflangan) | `not_found` |
 | `DELETE /ingredients/:id` | | `204` — qoldiq yozuvlari ham (harakatsiz — 0) | `not_found`, `in_use` — retseptda (`recipes`), boshqa mahsulot normasida (`norms`, 2026-11-19), kirimda (`purchases`), ko'chirishda (`transfers`), tayyorlashda (`productions`), qoldiq harakatida (`movements`), chiqimda (`expenses`) |
 | `GET /stock` | query: `warehouseId?` | `StockItem[]` (yozuvi yo'q mahsulot — qoldiq 0) | |
@@ -1375,6 +1388,7 @@ API, Socket.IO, taom / kategoriya rasmlari — ildizdan (`/api`, `/socket.io`, `
 | `purchases.create` / `approve(id, prices, adminId)` / `reject(id, adminId)` | `POST /purchases` / `POST /purchases/:id/approve` `{ prices }` / `POST /purchases/:id/reject` |
 | `transfers.create` | `POST /transfers` |
 | `productions.create` / `productions.last(ingredientId)` | `POST /productions` / `GET /productions?ingredientId=&limit=1` (Ombor → "Tayyorlash") |
+| `ingredientGroups.save` / `remove` / `move` | `POST` / `PATCH` / `DELETE /ingredient-groups`, `POST /ingredient-groups/:id/move` (admin, Mahsulotlar → «Guruhlar») |
 | `ingredients.save(input)` | `POST /ingredients` (yangi) / `PATCH /ingredients/:id` |
 | `ingredients.usage(id)` | `GET /ingredients/:id/usage` (birlikni o'zgartirishdan oldingi ogohlantirish) |
 | `ingredients.setMinQty(w, i, minQty)` | `PUT /stock/:w/:i/min-qty` |
@@ -1391,7 +1405,7 @@ API, Socket.IO, taom / kategoriya rasmlari — ildizdan (`/api`, `/socket.io`, `
 | sessiya: `login` / `adminLogin` / `unlockSession` / `ensureCashierShift` | `POST /auth/login` / `POST /auth/admin-login` / `POST /auth/unlock` / `POST /shifts/current`; sahifa yangilanganda `GET /auth/me` |
 
 O'qish (`useDb()` o'rniga): `GET /branches`, `/warehouses`, `/users`, `/auth/staff`, `/categories`, `/products`,
-`/menu`, `/ingredients`, `/stock`, `/stock/low`, `/movements`, `/purchases`, `/transfers`, `/productions`, `/orders`,
+`/menu`, `/ingredients`, `/ingredient-groups`, `/stock`, `/stock/low`, `/movements`, `/purchases`, `/transfers`, `/productions`, `/orders`,
 `/orders/active`, `/orders/ready`, `/shifts`, `/shifts/:id`, `/expenses`, `/reports/*`.
 
 Frontend turlaridan farqlar:
@@ -1419,7 +1433,8 @@ narsa admin panelda qo'lda kiritiladi.
 
 - Bo'sh bazada (xodim yo'q) server ishga tushganda **bitta admin** yaratiladi: **Admin Adminov**,
   `admin@gmail.com` / `123456789` (kirgach "Profil" da — `PUT /auth/profile`, `PUT /auth/password` — almashtiring).
-  Markaziy ombor bo'lmasa — **"Markaziy ombor"** ham. Ma'lumoti bor bazaga tegilmaydi (`src/setup`).
+  Markaziy ombor bo'lmasa — **"Markaziy ombor"** ham. Ma'lumoti bor bazaga tegilmaydi (`src/setup`). 8 ta ombor
+  guruhi (Non … Boshqa) — migratsiya `IngredientGroups` yozadi; keyin admin Mahsulotlar → «Guruhlar» da o'zgartiradi.
 - Keyin admin: filiallar (har biriga o'z ombori o'zi ochiladi) → ombor mahsulotlari → kategoriyalar va taomlar
   (retsept bilan) → xodimlar → ta'minotchi kirim bilan boshlang'ich qoldiqni kiritadi.
 - Mavjud bazani yangilash (migratsiya `StaffEmailSurname`): kuryer emaili — `<eski login>@gmail.com` (paroli

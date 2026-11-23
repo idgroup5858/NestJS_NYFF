@@ -10,10 +10,26 @@ import {
   MaxLength,
   ValidateNested,
 } from 'class-validator';
-import { INGREDIENT_GROUPS, MOVEMENT_KINDS, PURCHASE_STATUSES, STOCK_UNITS } from '../common/enums';
-import type { IngredientGroup, MovementKind, PurchaseStatus, StockUnit } from '../common/enums';
+import { MOVEMENT_KINDS, PURCHASE_STATUSES, STOCK_UNITS } from '../common/enums';
+import type { MovementKind, PurchaseStatus, StockUnit } from '../common/enums';
 import { LocalizedTextDto } from '../common/localized.dto';
 import { PageQuery } from '../common/pagination';
+
+/** Ombor guruhi (faqat admin, 2026-11-23): tahrirda ham to'liq yuboriladi. */
+export class SaveIngredientGroupDto {
+  @ValidateNested()
+  @Type(() => LocalizedTextDto)
+  name: LocalizedTextDto;
+
+  /** ikonka manzili (`/images/icons/bread.png`); bo'sh satr — ikonkasiz */
+  @IsString()
+  @MaxLength(255)
+  icon: string;
+
+  /** `false` — guruhdagi mahsulotlar kioskdagi taom tarkibida ko'rinmaydi (qadoq, yog', ziravor) */
+  @IsBoolean()
+  inComposition: boolean;
+}
 
 /** Normadagi chiqish: chiqqan mahsulot va namunadan chiqqan miqdori (uning ombor birligida, qadoqsiz: kg / l / dona). */
 export class YieldOutputDto {
@@ -45,8 +61,10 @@ class IngredientFieldsDto {
   @Type(() => LocalizedTextDto)
   name: LocalizedTextDto;
 
-  @IsIn(INGREDIENT_GROUPS)
-  group: IngredientGroup;
+  /** mavjud guruh id'si (`GET /ingredient-groups`) — aks holda servisda `invalid_input` */
+  @IsString()
+  @MaxLength(40)
+  group: string;
 
   @IsBoolean()
   active: boolean;

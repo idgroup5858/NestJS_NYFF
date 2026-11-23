@@ -2,22 +2,16 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In } from 'typeorm';
 import { Branch } from '../branches/branch.entity';
-import { NON_COMPOSITION_GROUPS } from '../common/enums';
 import { fail } from '../common/errors';
 import { newId } from '../common/ids';
 import { assertUnused } from '../common/in-use';
+import { cleanName } from '../common/localized.dto';
 import type { LocalizedText } from '../common/types';
+import { IngredientGroup } from '../warehouse/ingredient-group.entity';
 import { Ingredient } from '../warehouse/ingredient.entity';
 import { Category } from './category.entity';
 import { SaveCategoryDto, SaveProductDto } from './menu.dto';
 import { Product, soldAt } from './product.entity';
-
-/** O'zbekcha nom majburiy; ruscha / inglizcha bo'sh qolsa ekranda o'zbekchasi ko'rinadi. */
-function cleanName(name: LocalizedText): LocalizedText {
-  const clean = { uz: name.uz.trim(), ru: name.ru.trim(), en: name.en.trim() };
-  if (!clean.uz) fail('name_required');
-  return clean;
-}
 
 /** Ochiq menyudagi taom: narxi bilan, retseptsiz (grammlar — ichki ma'lumot), tarkibi nomlar bilan. */
 export interface MenuProduct {
@@ -58,20 +52,23 @@ export class MenuService {
   async publicMenu(branchId: string, all = false) {
     const em = this.dataSource.manager;
     if (!(await em.existsBy(Branch, { id: branchId, active: true }))) fail('not_found', `branch ${branchId}`);
-    const [categories, products, ingredients] = await Promise.all([
+    const [categories, products, ingredients, hiddenGroups] = await Promise.all([
       em.find(Category, { where: { active: true }, order: { sortOrder: 'ASC' } }),
       em.find(Product, { where: { active: true }, order: { sortOrder: 'ASC' } }),
       em.find(Ingredient),
+      em.find(IngredientGroup, { where: { inComposition: false }, select: { id: true } }),
     ]);
     const ingredientOf = new Map(ingredients.map((i) => [i.id, i]));
     const activeCategories = new Set(categories.map((c) => c.id));
+    // tarkibda ko'rinmaydigan guruhlar (2026-11-23 dan admin belgilaydi; boshida — xo'jalik, boshqa)
+    const hidden = new Set(hiddenGroups.map((g) => g.id));
 
     const menu: MenuProduct[] = products.flatMap((product) => {
       const price = soldAt(product, branchId) ? product.price : null;
       if ((price === null && !all) || !activeCategories.has(product.categoryId)) return [];
       const composition = product.recipe.flatMap((line) => {
         const ingredient = ingredientOf.get(line.ingredientId);
-        return ingredient && !NON_COMPOSITION_GROUPS.includes(ingredient.group) ? [ingredient.name] : [];
+        return ingredient && !hidden.has(ingredient.group) ? [ingredient.name] : [];
       });
       const { id, categoryId, name, image, sortOrder, kitchen, truck, dineInOnly } = product;
       return [{ id, categoryId, name, image, sortOrder, price, composition, kitchen, truck, dineInOnly }];

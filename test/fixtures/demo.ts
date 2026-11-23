@@ -14,6 +14,7 @@ import { OrdersService } from '../../src/orders/orders.service';
 import { Shift } from '../../src/shifts/shift.entity';
 import { ShiftsService } from '../../src/shifts/shifts.service';
 import { User } from '../../src/users/user.entity';
+import { IngredientGroup } from '../../src/warehouse/ingredient-group.entity';
 import { Ingredient } from '../../src/warehouse/ingredient.entity';
 import { StockItem } from '../../src/warehouse/stock-item.entity';
 import { WarehouseService } from '../../src/warehouse/warehouse.service';
@@ -76,6 +77,7 @@ export async function seedDemo(app: INestApplicationContext, { activity }: DemoO
     await em.insert(User, users);
     await em.insert(Category, base.categories);
     await em.insert(Product, base.products);
+    await em.insert(IngredientGroup, base.ingredientGroups);
     await em.insert(Ingredient, base.ingredients);
     await insertChunks(em, StockItem, base.stock);
 

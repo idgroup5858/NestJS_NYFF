@@ -12,6 +12,7 @@ import { MobileCard } from '../payments/mobile-card.entity';
 import { Shift } from '../shifts/shift.entity';
 import { TelegramChat } from '../telegram/telegram-chat.entity';
 import { User } from '../users/user.entity';
+import { IngredientGroup } from '../warehouse/ingredient-group.entity';
 import { Ingredient } from '../warehouse/ingredient.entity';
 import { Production } from '../warehouse/production.entity';
 import { Purchase } from '../warehouse/purchase.entity';
@@ -30,6 +31,7 @@ export const ENTITIES = [
   User,
   Category,
   Product,
+  IngredientGroup,
   Ingredient,
   StockItem,
   StockMovement,

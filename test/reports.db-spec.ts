@@ -26,6 +26,7 @@ import {
   type Tally,
 } from '../src/reports/reports.service';
 import { User } from '../src/users/user.entity';
+import { IngredientGroup } from '../src/warehouse/ingredient-group.entity';
 import { Ingredient } from '../src/warehouse/ingredient.entity';
 import { Purchase } from '../src/warehouse/purchase.entity';
 import { StockItem } from '../src/warehouse/stock-item.entity';
@@ -365,12 +366,13 @@ async function insertFixtures(em: EntityManager): Promise<void> {
     { id: 'wh_central', name: 'Markaziy', kind: 'central', branchId: null },
     { id: 'wh_a', name: 'Yunusobod', kind: 'branch', branchId: A },
   ]);
+  await em.insert(IngredientGroup, { id: 'meat', name: text('meat'), icon: '', sortOrder: 1, inComposition: true });
   await em.insert(
     Ingredient,
     ['ing_1', 'ing_2', 'ing_3', 'ing_4'].map((id) => ({
       id,
       name: text(id),
-      group: 'meat' as const,
+      group: 'meat',
       unit: 'kg' as const,
     })),
   );

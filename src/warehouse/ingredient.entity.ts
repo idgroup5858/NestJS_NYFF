@@ -1,8 +1,9 @@
-import { Column, Entity, PrimaryColumn } from 'typeorm';
+import { Column, Entity, JoinColumn, ManyToOne, PrimaryColumn } from 'typeorm';
 import { bigintNumber, ID_LENGTH } from '../common/columns';
-import type { IngredientGroup, StockUnit } from '../common/enums';
+import type { StockUnit } from '../common/enums';
 import type { LocalizedText } from '../common/types';
 import type { YieldNorm } from '../domain/yield-norm';
+import { IngredientGroup } from './ingredient-group.entity';
 
 /**
  * Ombor mahsuloti (xomashyo, qadoq). Hech qayerda ishlatilmagan bo'lsa o'chiriladi; retseptda yoki tarixda bo'lsa —
@@ -16,8 +17,14 @@ export class Ingredient {
   @Column({ type: 'jsonb' })
   name: LocalizedText;
 
-  @Column({ type: 'varchar', length: 20 })
-  group: IngredientGroup;
+  /** `ingredient_groups.id` (2026-11-23 gacha — qattiq yozilgan 8 ta qiymat; o'sha id lar saqlandi) */
+  @Column({ type: 'varchar', length: ID_LENGTH })
+  group: string;
+
+  /** guruh o'chirilganda mahsulotlar avval "Boshqa" ga o'tkaziladi (`IngredientGroupsService.remove`) */
+  @ManyToOne(() => IngredientGroup, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'group' })
+  groupRef?: IngredientGroup;
 
   /**
    * Qoldiq, retsept, chegara, qadoq hajmi va hujjatlardagi sonlar shu birlikda o'qiladi. Tahrirda faqat admin

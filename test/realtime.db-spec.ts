@@ -13,6 +13,7 @@ import { OrdersService } from '../src/orders/orders.service';
 import { ScreenCodesService } from '../src/screens/screen-codes.service';
 import { User } from '../src/users/user.entity';
 import { UsersService } from '../src/users/users.service';
+import { IngredientGroup } from '../src/warehouse/ingredient-group.entity';
 import { Ingredient } from '../src/warehouse/ingredient.entity';
 import { createTestApp, truncateAll } from './test-app';
 
@@ -54,6 +55,7 @@ async function seedFixtures(dataSource: DataSource) {
     { id: 'usr_c', name: 'Kassir', role: 'cashier', branchIds: [B], pinHash, active: true, createdAt: now },
     { id: 'usr_k', name: 'Oshpaz yordamchisi', role: 'kitchen', branchIds: [B], pinHash, active: true, createdAt: now },
   ]);
+  await em.insert(IngredientGroup, { id: 'bread', name: { uz: 'Non', ru: '', en: '' }, icon: '', sortOrder: 1, inComposition: true });
   await em.insert(Ingredient, {
     id: 'bun',
     name: { uz: 'Non', ru: 'Хлеб', en: 'Bun' },

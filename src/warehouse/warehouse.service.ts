@@ -12,6 +12,7 @@ import { nextCounter } from '../database/counters';
 import { producedUnitPrice, productionCost } from '../domain/production';
 import { convertPrice, fromBase, sameScale, toBase, unitSize } from '../domain/units';
 import { normOutputPrice, normSplit, type YieldNorm } from '../domain/yield-norm';
+import { IngredientGroup } from './ingredient-group.entity';
 import { Ingredient } from './ingredient.entity';
 import { Production } from './production.entity';
 import { PurchaseEvents } from './purchase-events';
@@ -167,6 +168,8 @@ export class WarehouseService {
     const id = input.id;
     if (id) {
       return this.dataSource.transaction(async (em) => {
+        // avval guruh, keyin mahsulot — guruhni o'chirish ham shu tartibda qulflaydi (bir-birini kutib qolmasin)
+        await this.assertGroup(em, input.group);
         const current = await this.getIngredient(em, id, true);
         const unit = input.unit ?? current.unit;
         const reunit = unit !== current.unit;
@@ -220,24 +223,34 @@ export class WarehouseService {
       adminOnly('cookYield');
       if (unit === 'pcs') fail('invalid_input', 'cookYield');
     }
-    if (norm) {
-      adminOnly('yieldNorm');
-      await this.checkNorm(this.dataSource.manager, null, unit, norm);
-    }
-    const ingredient: Ingredient = {
-      id: newId('ing'),
-      name,
-      group: input.group,
-      unit,
-      packSize: packSize ?? null,
-      lastPrice: lastPrice ?? null,
-      consumable: input.consumable ?? false,
-      yieldNorm: norm ?? null,
-      cookYield: cookYield ?? null,
-      active: input.active,
-    };
-    await this.dataSource.manager.insert(Ingredient, ingredient);
-    return ingredient;
+    if (norm) adminOnly('yieldNorm');
+    return this.dataSource.transaction(async (em) => {
+      await this.assertGroup(em, input.group);
+      if (norm) await this.checkNorm(em, null, unit, norm);
+      const ingredient: Ingredient = {
+        id: newId('ing'),
+        name,
+        group: input.group,
+        unit,
+        packSize: packSize ?? null,
+        lastPrice: lastPrice ?? null,
+        consumable: input.consumable ?? false,
+        yieldNorm: norm ?? null,
+        cookYield: cookYield ?? null,
+        active: input.active,
+      };
+      await em.insert(Ingredient, ingredient);
+      return ingredient;
+    });
+  }
+
+  /**
+   * Mahsulot guruhi mavjudmi — aks holda `invalid_input` (2026-11-23 gacha ro'yxatni DTO tekshirardi). Guruh qatori
+   * tranzaksiya oxirigacha qulflanadi (`FOR SHARE`): shu paytda guruh o'chirilsa, mahsulot "Boshqa" ga o'tmay qolmasin.
+   */
+  private async assertGroup(em: EntityManager, groupId: string): Promise<void> {
+    const group = await em.findOne(IngredientGroup, { where: { id: groupId }, lock: { mode: 'pessimistic_read' } });
+    if (!group) fail('invalid_input', 'group');
   }
 
   /**
