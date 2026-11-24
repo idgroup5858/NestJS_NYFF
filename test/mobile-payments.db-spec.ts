@@ -351,6 +351,9 @@ describe("mobil ilova: karta bilan to'lov (NBU)", () => {
     const page = await http().get('/api/mobile/payments/return?result=success&id=x').expect(200);
     expect(page.headers['content-type']).toMatch(/text\/html/);
     expect(page.text).toContain("To'lov qabul qilindi");
+    // Telegram mini app o'z oynasida ochgan bo'lsa — o'sha sahifaga qaytaradi
+    expect(page.text).toContain("sessionStorage.getItem('nyt.return.' + id)");
+    expect(page.text).toContain('/^\\/(?![\\/\\\\])/');
     expect((await http().get('/api/mobile/payments/return?result=failure').expect(200)).text).toContain("To'lov o'tmadi");
   });
 

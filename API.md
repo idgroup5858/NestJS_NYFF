@@ -338,7 +338,11 @@ natijani ko'rsatadi. Barcha mobil endpointlar ochiq (token yo'q).
 **Telegram mini app** (2026-11-20) — web ilovaning `/shorva/telegram` sahifasi (`ReactJS_NYFF/src/telegram`, rejasi —
 `ReactJS_NYFF/docs/TELEGRAM.md`) shu bo'limdagi endpointlarni o'zgarishsiz ishlatadi, `online.platform: "telegram"`.
 Serverda alohida kod yo'q: bot tokeni kerak emas, Telegram akkauntiga bog'lanmaydi (kartalar — 5.8 dagidek `X-Client-Key`,
-brauzer xotirasida). Bank sahifasi alohida oynada ochiladi, natija 5.7 dagidek so'raladi.
+brauzer xotirasida). Bank sahifasi Telegram ilovasida mini appning o'z oynasida ochiladi (Telegram Web va oddiy
+brauzerda — alohida oynada), natija 5.7 dagidek so'raladi. Qaytish: mini app ketishdan oldin shu domenning
+`sessionStorage` iga `nyt.return.<id>` = o'z sahifasi yo'li (`/…`) yozadi; `GET /mobile/payments/return?id=<id>` kalitni
+topsa — mijozni o'sha yo'lga o'tkazadi (`location.replace`, faqat shu domendagi yo'l), topmasa — odatdagi matn. Shuning
+uchun `PUBLIC_URL` bo'sh yoki mini app domeni bilan bir xil bo'lishi kerak.
 
 ### 5.1 Filiallar
 
@@ -1041,7 +1045,7 @@ tashlanadi); buyurtma izohi `note?: string ≤500`. Narx, nom — bazadan (taom 
 | `GET /mobile/cards/bind/:id` | `X-Client-Key` | | `{ id, status: 'pending' \| 'active' \| 'failed', card }` | `unauthorized`, `not_found` |
 | `DELETE /mobile/cards/:id` | `X-Client-Key` | | `204` (bankda uziladi) | `unauthorized`, `not_found` |
 | `GET /mobile/payments/:id` | ochiq + `X-Order-Token` / `?token=` | | `MobilePayment` | `not_found` |
-| `GET /mobile/payments/return` | ochiq | query: `result=success\|failure`, `id` | HTML (bank qaytaradigan sahifa — ilova uni ochmasdan ushlaydi) | |
+| `GET /mobile/payments/return` | ochiq | query: `result=success\|failure`, `id` | HTML (bank qaytaradigan sahifa — ilova uni ochmasdan ushlaydi; Telegram mini app — o'z sahifasiga o'tkaziladi, 5-bo'lim kirish) | |
 | `POST /callback` | bank: Basic `NBU_CALLBACK_USERNAME` / `NBU_CALLBACK_PASSWORD` | bank to'lov natijasi (`orderId`, `status`, `amount`, `transactionId`, …) | `200 { status: "accepted" }` | `401` |
 
 Tafsilotlar:

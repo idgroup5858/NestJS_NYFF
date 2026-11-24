@@ -9,7 +9,26 @@ import { CLIENT_KEY_HEADER } from './mobile-cards.service';
 import { MobilePaymentDto } from './mobile-payment.dto';
 import { MobilePaymentsService } from './mobile-payments.service';
 
-/** Bank to'lovdan keyin brauzerni shu sahifaga qaytaradi. Ilova WebView'da uni ochmasdan ushlaydi — bu zaxira. */
+/**
+ * Telegram mini app bank sahifasini o'z oynasida ochganda, qaytadigan yo'lini (`/telegram/payment/<id>`) shu domenning
+ * `sessionStorage` iga `nyt.return.<id>` kaliti bilan yozib ketadi — sahifa mijozni o'sha yerga o'tkazadi. Kalit
+ * bo'lmasa (Android, alohida brauzer oynasi) — hech narsa qilmaydi. Faqat shu domendagi yo'l (`/…`, `//…` emas).
+ */
+const BACK_TO_MINI_APP = `<script>
+  try {
+    var id = new URLSearchParams(location.search).get('id');
+    var to = id ? sessionStorage.getItem('nyt.return.' + id) : null;
+    if (to && /^\\/(?![\\/\\\\])/.test(to)) {
+      sessionStorage.removeItem('nyt.return.' + id);
+      location.replace(to);
+    }
+  } catch (e) {}
+</script>`;
+
+/**
+ * Bank to'lovdan keyin brauzerni shu sahifaga qaytaradi. Android WebView'da uni ochmasdan ushlaydi; Telegram mini app
+ * o'z oynasida ochgan bo'lsa — mini appga o'tkaziladi ([BACK_TO_MINI_APP]); qolgan hollarda — matn.
+ */
 function returnPage(success: boolean): string {
   const [title, text] = success
     ? ["To'lov qabul qilindi", "Ilovaga qayting — buyurtmangiz filialga yuborildi."]
@@ -24,6 +43,7 @@ function returnPage(success: boolean): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${title}</title>
+${BACK_TO_MINI_APP}
 <style>
   body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
          font-family: system-ui, -apple-system, sans-serif; background: #121212; color: #fff; text-align: center; }
