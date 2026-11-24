@@ -230,6 +230,163 @@ describe('tayyorlash (go\'sht + tuxum + yog\' → katlet)', () => {
     expect(await centralQty()).toMatchObject({ meat: 40000, oil: 4500, patty: 100 });
   });
 
+  /** sous uchun mahsulotlar (guruh — souslar), kg / l, qadoqli yoki qadoqsiz */
+  const saveSauce = async (label: string, unit: 'kg' | 'l', packSize: number | null = null, lastPrice?: number) =>
+    (
+      await warehouse.saveIngredient(
+        { name: name(label), group: 'sauces', unit, packSize, lastPrice, active: true },
+        'supplier',
+      )
+    ).id;
+  const ingredient = (id: string) => ds.manager.findOneByOrFail(Ingredient, { id });
+
+  it("chelak bilan (2026-11-24): 4 chelak Milter + soya, chili, ko'kat, chesnok → 5 chelak Chesnok sousi, 1 chelak = 2 660 g; ko'chirish chelakda, retseptda grammda", async () => {
+    const mayo = await saveSauce('Mayonez Milter', 'kg', 3000); // 1 chelak = 3 kg
+    const soy = await saveSauce('Soya', 'l');
+    const chili = await saveSauce('Chili sous', 'kg');
+    const herbs = await saveSauce("Ko'kat", 'kg');
+    const garlic = await saveSauce('Chesnok', 'kg');
+    // qadoq taxminiy — birinchi tayyorlash aniqini yozadi
+    const sauce = await saveSauce('Chesnok sousi', 'kg', 2700);
+    await warehouse.createPurchase(
+      {
+        warehouseId: CENTRAL,
+        items: [
+          { ingredientId: mayo, qty: 10, price: 30000 }, // 10 chelak, 1 chelak — 30 000
+          { ingredientId: soy, qty: 1, price: 30000 },
+          { ingredientId: chili, qty: 1, price: 40000 },
+          { ingredientId: herbs, qty: 1, price: 20000 },
+          { ingredientId: garlic, qty: 2, price: 25000 },
+        ],
+      },
+      SUPPLIER,
+      new Date('2026-01-01T09:00:00'),
+    );
+
+    const res = await produce({
+      ingredientId: sauce,
+      qty: 5,
+      packed: true,
+      items: [
+        { ingredientId: mayo, qty: 4 },
+        { ingredientId: soy, qty: 0.5 },
+        { ingredientId: chili, qty: 0.2 },
+        { ingredientId: herbs, qty: 0.2 },
+        { ingredientId: garlic, qty: 0.4 },
+      ],
+    }).expect(201);
+    expect(res.body).toMatchObject({
+      qty: 5,
+      packSize: 2660, // (12 000 + 500 + 200 + 200 + 400) ÷ 5
+      items: [
+        { ingredientId: mayo, qty: 4, packSize: 3000 },
+        { ingredientId: soy, qty: 0.5 },
+        { ingredientId: chili, qty: 0.2 },
+        { ingredientId: herbs, qty: 0.2 },
+        { ingredientId: garlic, qty: 0.4 },
+      ],
+      cost: 157_000, // 4 × 30 000 + 0,5 × 30 000 + 0,2 × 40 000 + 0,2 × 20 000 + 0,4 × 25 000
+    });
+    expect(res.body.items[1]).not.toHaveProperty('packSize');
+    expect(await qtyOf(CENTRAL, mayo)).toBe(18000); // 4 chelak = 12 kg ayrildi
+    expect(await qtyOf(CENTRAL, soy)).toBe(500);
+    expect(await qtyOf(CENTRAL, garlic)).toBe(1600);
+    expect(await qtyOf(CENTRAL, sauce)).toBe(13300);
+    // tovarda — shu safargi og'irlik, narx 1 chelakka: 157 000 ÷ 5; Milter o'zgarmaydi
+    expect(await ingredient(sauce)).toMatchObject({ packSize: 2660, lastPrice: 31400 });
+    expect(await ingredient(mayo)).toMatchObject({ packSize: 3000, lastPrice: 30000 });
+
+    // filialga 1 chelak → 2 660 g; burgerda 30 g, 2 ta sotildi → 2 600 g
+    await warehouse.createTransfer(
+      { fromWarehouseId: CENTRAL, toWarehouseId: WC, items: [{ ingredientId: sauce, qty: 1 }] },
+      SUPPLIER,
+      now,
+    );
+    expect(await qtyOf(WC, sauce)).toBe(2660);
+    expect(await qtyOf(CENTRAL, sauce)).toBe(10640);
+    await ds.manager.update(Product, 'burger-classic', { recipe: [{ ingredientId: sauce, qty: 30 }] });
+    await ds.transaction((em) =>
+      app
+        .get(StockService)
+        .deductOrder(em, { id: 'ord_sauce', branchId: C, items: [{ productId: 'burger-classic', qty: 2 }] }, now),
+    );
+    expect(await qtyOf(WC, sauce)).toBe(2600);
+
+    // ikkinchi partiya — 4,5 chelak (oxirgisi to'lmagan): 12 500 ÷ 4,5 → 2 778 g, omborga 4,5 × 2 778 = 12 501 g
+    const second = await produce({
+      ingredientId: sauce,
+      qty: 4.5,
+      packed: true,
+      items: [
+        { ingredientId: mayo, qty: 4 },
+        { ingredientId: garlic, qty: 0.5 },
+      ],
+    }).expect(201);
+    expect(second.body).toMatchObject({ number: 2, qty: 4.5, packSize: 2778, cost: 132_500 });
+    expect(await qtyOf(CENTRAL, sauce)).toBe(10640 + 12501);
+    expect(await qtyOf(CENTRAL, mayo)).toBe(6000);
+    // 132 500 ÷ 4,5 = 29 444
+    expect(await ingredient(sauce)).toMatchObject({ packSize: 2778, lastPrice: 29444 });
+    // oxirgi tayyorlash — web switchni shundan tiklaydi
+    const last = await http().get('/api/productions').query({ ingredientId: sauce, limit: 1 }).set(supplier).expect(200);
+    expect(last.body.items[0]).toMatchObject({ id: second.body.id, packSize: 2778 });
+  });
+
+  it("chelak bilan — xatolar (katlet, qadoqsiz, faqat donali); o'chiq — qadoqsiz, qadoq o'zgarmaydi; tannarxsiz — narx yangi qadoqqa", async () => {
+    const mayo = await saveSauce('Mayonez Milter', 'kg', 3000);
+    const sauce = await saveSauce('Chesnok sousi', 'kg', 2700, 27000);
+    await warehouse.createPurchase(
+      { warehouseId: CENTRAL, items: [{ ingredientId: mayo, qty: 10, price: 30000 }] },
+      SUPPLIER,
+      new Date('2026-01-01T09:00:00'),
+    );
+    const error = async (body: object, status: number) => (await produce(body).expect(status)).body as object;
+    const meat = [{ ingredientId: ids.meat, qty: 1 }];
+
+    // katlet (dona) va qadoqsiz yog' (l) — chelak bilan bo'lmaydi
+    expect(await error({ ingredientId: ids.patty, qty: 5, packed: true, items: meat }, 400)).toMatchObject({
+      code: 'invalid_input',
+      detail: 'packed',
+    });
+    expect(await error({ ingredientId: ids.oil, qty: 5, packed: true, items: meat }, 400)).toMatchObject({
+      code: 'invalid_input',
+      detail: 'packed',
+    });
+    // faqat tuxum — og'irligi yo'q
+    expect(
+      await error({ ingredientId: sauce, qty: 5, packed: true, items: [{ ingredientId: ids.egg, qty: 10 }] }, 400),
+    ).toMatchObject({ code: 'invalid_qty', detail: 'packSize' });
+    expect(await error({ ingredientId: sauce, qty: 0, packed: true, items: [{ ingredientId: mayo, qty: 1 }] }, 400)).toMatchObject(
+      { code: 'invalid_qty' },
+    );
+    expect(await ds.manager.count(Production)).toBe(0);
+    expect(await ingredient(sauce)).toMatchObject({ packSize: 2700, lastPrice: 27000 });
+
+    // o'chiq — avvalgidek qadoqsiz: Milter 3 kg (chelak emas), chiqqani 3 kg; qadoq o'zgarmaydi
+    const plain = await produce({ ingredientId: sauce, qty: 3, items: [{ ingredientId: mayo, qty: 3 }] }).expect(201);
+    expect(plain.body).toMatchObject({ qty: 3, packSize: null, items: [{ ingredientId: mayo, qty: 3 }] });
+    expect(plain.body.items[0]).not.toHaveProperty('packSize');
+    expect(await qtyOf(CENTRAL, mayo)).toBe(27000);
+    expect(await qtyOf(CENTRAL, sauce)).toBe(3000);
+    // 30 000 so'm ÷ 3 000 g × 2 700 g
+    expect(await ingredient(sauce)).toMatchObject({ packSize: 2700, lastPrice: 27000 });
+
+    // narxsiz yog' bilan chelak bilan: tannarx yo'q — eski narx yangi qadoqqa (27 000 / 2 700 g → 26 600 / 2 660 g)
+    await ds.manager.update(Ingredient, ids.oil, { lastPrice: null });
+    const unpriced = await produce({
+      ingredientId: sauce,
+      qty: 5,
+      packed: true,
+      items: [
+        { ingredientId: mayo, qty: 4 },
+        { ingredientId: ids.oil, qty: 1.3 },
+      ],
+    }).expect(201);
+    expect(unpriced.body).toMatchObject({ packSize: 2660, cost: null });
+    expect(await ingredient(sauce)).toMatchObject({ packSize: 2660, lastPrice: 26600 });
+    expect(await qtyOf(CENTRAL, sauce)).toBe(3000 + 13300);
+  });
+
   it("chegaradan tushgan sarflangan — \"kam qoldi\" hodisasi; o'chirish — in_use; birlik ogohlantirishida soni", async () => {
     await warehouse.setMinQty(CENTRAL, ids.meat, 5000);
     await produce({ ingredientId: ids.patty, qty: 480, items: [{ ingredientId: ids.meat, qty: 48 }] }).expect(201);

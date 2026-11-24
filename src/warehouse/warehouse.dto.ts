@@ -252,7 +252,10 @@ export class ProductionLineDto {
   @MaxLength(40)
   ingredientId: string;
 
-  /** qadoqsiz birlikda — kg / l / dona (qadoqli tuxum ham donada), > 0 — servisda `invalid_qty` */
+  /**
+   * qadoqsiz birlikda — kg / l / dona (qadoqli tuxum ham donada), > 0 — servisda `invalid_qty`; "chelak bilan" —
+   * qadoqli kg / l mahsulot (Mayonez Milter) qadoqda
+   */
   @IsNumber()
   qty: number;
 }
@@ -264,9 +267,18 @@ export class CreateProductionDto {
   @MaxLength(40)
   ingredientId: string;
 
-  /** chiqqan miqdor, qadoqsiz birlikda — kg / l / dona, > 0 — servisda `invalid_qty` */
+  /** chiqqan miqdor, qadoqsiz birlikda — kg / l / dona, > 0 — servisda `invalid_qty`; "chelak bilan" — qadoqda */
   @IsNumber()
   qty: number;
+
+  /**
+   * "Chelak (qadoq) bilan" (2026-11-24): [qty] — qadoq (chelak) soni, kasr ham (4,5); qadoqli kg / l sarflangan ham
+   * qadoqda. 1 qadoq og'irligi — sarflangan kg / l lar jami ÷ [qty], tayyor mahsulotning qadoq hajmi shunga yangilanadi.
+   * Faqat qadoqli kg / l tayyor mahsulotda (aks holda `invalid_input`, `detail: packed`). Berilmasa — qadoqsiz.
+   */
+  @IsOptional()
+  @IsBoolean()
+  packed?: boolean;
 
   /** sarflanganlar; bo'sh — `empty_order`, tayyor mahsulotning o'zi — `invalid_input` */
   @IsArray()

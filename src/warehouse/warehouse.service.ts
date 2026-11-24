@@ -9,7 +9,7 @@ import { assertUnused } from '../common/in-use';
 import { pageParams, type Page } from '../common/pagination';
 import type { LocalizedText, ProductionItem, PurchaseItem, RecipeLine, TransferItem } from '../common/types';
 import { nextCounter } from '../database/counters';
-import { producedUnitPrice, productionCost } from '../domain/production';
+import { packedLine, packWeight, producedUnitPrice, productionCost } from '../domain/production';
 import { convertPrice, fromBase, sameScale, toBase, unitSize } from '../domain/units';
 import { normOutputPrice, normSplit, type YieldNorm } from '../domain/yield-norm';
 import { IngredientGroup } from './ingredient-group.entity';
@@ -859,6 +859,12 @@ export class WarehouseService {
    * sarflanganlarning oxirgi narxidan; hammasining narxi bo'lsa, tayyor mahsulotning "oxirgi narxi" = tannarx ÷ chiqqan
    * miqdor (birortasi narxsiz — narx o'zgarmaydi). Chegaradan tushganlar `LowStockEvents` ga boradi (sotuvdagidek), lekin
    * Telegram "kam qoldi" faqat filial omborlari bo'yicha — markaziy ombor uchun xabar ketmaydi.
+   *
+   * **Chelak (qadoq) bilan** ([packed], 2026-11-24) — Chesnok sousi kabi qadoqli kg / l mahsulot: chiqqani qadoq (chelak)
+   * sonida, qadoqli kg / l sarflangan (Mayonez Milter) ham qadoqda, qolganlari qadoqsiz. 1 qadoq og'irligi — sarflangan
+   * kg / l lar jami ÷ chelak soni (`packWeight`, tuxum kabi donali kirmaydi): tayyor mahsulotning qadoq hajmi shunga
+   * yangilanadi (ko'chirishda 1 chelak — shu og'irlik), omborga chelak × og'irlik qo'shiladi; tannarx bo'lmasa — eski
+   * narx yangi qadoqqa o'giriladi (mahsulot oynasidagidek).
    */
   async createProduction(input: CreateProductionDto, createdBy: string, now = new Date()): Promise<Production> {
     return this.dataSource.transaction(async (em) => {
@@ -871,20 +877,35 @@ export class WarehouseService {
         true,
       );
       const ingredientOf = (id: string) => ingredients.get(id) ?? fail('not_found', `ingredient ${id}`);
-      /** qadoqsiz birlikdagi miqdor → asosiy birlik; 0 ga yaxlitlanadigan yoki juda katta — `invalid_qty` */
-      const baseQty = (qty: number, ingredient: Ingredient) => {
-        const base = toBase(qty, ingredient.unit);
+      /**
+       * hujjatdagi miqdor → asosiy birlik ([size] — qadoqda yozilgan bo'lsa, qadoq hajmi); 0 ga yaxlitlanadigan yoki juda
+       * katta — `invalid_qty`
+       */
+      const baseQty = (qty: number, ingredient: Ingredient, size: number | null = null) => {
+        const base = toBase(qty, ingredient.unit, size);
         if (!(qty > 0) || base < 1 || base > MAX_STOCK_QTY) fail('invalid_qty', ingredient.id);
         return base;
       };
 
       const product = ingredientOf(input.ingredientId);
-      const produced = baseQty(input.qty, product);
+      const packed = input.packed === true;
+      if (packed && !packedLine(product.unit, product.packSize)) fail('invalid_input', 'packed');
+      if (!(input.qty > 0)) fail('invalid_qty', product.id);
       const consumed = input.items.map((line) => {
         const ingredient = ingredientOf(line.ingredientId);
         if (ingredient.id === product.id) fail('invalid_input', 'items');
-        return { ingredient, qty: baseQty(line.qty, ingredient) };
+        const size = packed && packedLine(ingredient.unit, ingredient.packSize) ? ingredient.packSize : null;
+        return { ingredient, size, qty: baseQty(line.qty, ingredient, size) };
       });
+      // chelak bilan: shu safargi 1 chelak og'irligi (faqat donali sarflanganlar bo'lsa — 0, `invalid_qty`)
+      const packSize = packed
+        ? packWeight(
+            consumed.map(({ ingredient, qty }) => ({ qty, unit: ingredient.unit })),
+            input.qty,
+          )
+        : null;
+      if (packSize !== null && (packSize < 1 || packSize > MAX_PACK_SIZE)) fail('invalid_qty', 'packSize');
+      const produced = baseQty(input.qty, product, packSize);
 
       const needed = mergeDeltas(consumed.map(({ ingredient, qty }) => ({ ingredientId: ingredient.id, qty })));
       const available = await this.stock.lockQty(em, central.id, [...needed.keys()]);
@@ -906,16 +927,30 @@ export class WarehouseService {
         warehouseId: central.id,
         ingredientId: product.id,
         qty: input.qty,
-        items: input.items.map((line): ProductionItem => ({ ingredientId: line.ingredientId, qty: line.qty })),
+        packSize,
+        items: input.items.map(
+          (line, index): ProductionItem => ({
+            ingredientId: line.ingredientId,
+            qty: line.qty,
+            ...(consumed[index].size !== null && { packSize: consumed[index].size }),
+          }),
+        ),
         cost,
         note: input.note?.trim() ?? '',
         createdBy,
         createdAt: now,
       };
       await em.insert(Production, production);
-      if (cost !== null) {
+      // narx — tayyor mahsulotning (chelak bilan — yangi) hisob birligiga
+      let lastPrice: number | undefined;
+      if (cost !== null) lastPrice = producedUnitPrice(cost, produced, product.unit, packSize ?? product.packSize);
+      else if (packSize !== null && product.lastPrice !== null) {
+        lastPrice = convertPrice(product.lastPrice, unitSize(product.unit, product.packSize), packSize);
+      }
+      if (packSize !== null || lastPrice !== undefined) {
         await em.update(Ingredient, product.id, {
-          lastPrice: producedUnitPrice(cost, produced, product.unit, product.packSize),
+          ...(packSize !== null && { packSize }),
+          ...(lastPrice !== undefined && { lastPrice }),
         });
       }
       const deltas: StockDelta[] = [

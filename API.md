@@ -892,8 +892,10 @@ interface Production {             // "Tayyorlash №N" (2026-11-18): go'sht, tu
   id: string; number: number
   warehouseId: string              // doim markaziy ombor
   ingredientId: string             // tayyor mahsulot
-  qty: number                      // chiqqan miqdor — qadoqsiz: kg / l / dona
-  items: { ingredientId: string; qty: number }[]   // sarflanganlar — qadoqsiz: kg / l / dona (qadoqli tuxum ham donada)
+  qty: number                      // chiqqan miqdor — qadoqsiz: kg / l / dona; packSize bor — qadoq (chelak) soni
+  packSize: number | null          // 2026-11-24 "chelak bilan": shu safargi 1 chelak og'irligi, asosiy birlikda; qadoqsiz — null
+  items: { ingredientId: string; qty: number; packSize?: number }[]
+  // sarflanganlar — qadoqsiz: kg / l / dona (qadoqli tuxum ham donada); packSize bor — qty qadoqda (chelak bilan, Milter)
   cost: number | null              // tannarx, so'm: sarflanganlar × oxirgi narxi; birortasi narxsiz — null
   note: string; createdBy: string; createdAt: string
 }
@@ -1119,8 +1121,8 @@ miqdor, 1 birlik narxi, qator summasi, kirim summasi, ombor, kim kiritdi; normas
 | `POST /purchases/:id/reject` | faqat eski `pending` kirim; admin | `200 Purchase` (`rejected`) | `not_found`, `already_decided` |
 | `GET /transfers` | query: `warehouseId?` (chiqqan yoki kirgan), `page?`, `limit?` | `Page<Transfer>` | |
 | `POST /transfers` | `{ fromWarehouseId, toWarehouseId, items: { ingredientId, qty }[] (ombor birligida, qadoqli — donada, donali qadoqda qadoq + dona — kasr, > 0), note?: string ≤1000 }` | `201 Transfer` — bitta tranzaksiyada chiqim + kirim (sarf materialida qabul qilgan ombordagi eski qoldiq avval "Sarflandi" — pastda) | `same_warehouse`, `empty_order`, `not_found`, `invalid_qty`, `insufficient_stock` |
-| `GET /productions` | query: `ingredientId?` (shu mahsulot **tayyorlanganlari**), `page?`, `limit?` | `Page<Production>` (yangisi birinchi) — web oxirgisini (`limit=1`) formadagi "sarflandi" ro'yxatini oldindan to'ldirishga oladi | |
-| `POST /productions` | 2026-11-18: `{ ingredientId, qty, items: { ingredientId, qty }[], note?: string ≤1000 }` — tayyor mahsulot va chiqqan miqdor, sarflanganlar; hamma miqdor **qadoqsiz** (kg / l / dona), > 0 | `201 Production` — doim **markaziy** omborda, bitta tranzaksiyada: sarflanganlar ayriladi (qoldiqdan oshmaydi, bir mahsulot ikki qatorda — jami), tayyor mahsulot qo'shiladi (`production` harakatlari, "Tayyorlash №N"); hammasining narxi bo'lsa — tayyor mahsulotning `lastPrice` = `cost` ÷ chiqqan miqdor (uning hisob birligida), aks holda `cost: null` va narx o'zgarmaydi | `empty_order`, `not_found`, `invalid_qty` (≤ 0 yoki asosiy birlikda 0 ga yaxlitlanadi — 0,0001 kg), `invalid_input` (tayyor mahsulot sarflanganlar orasida — `detail: items`), `insufficient_stock` |
+| `GET /productions` | query: `ingredientId?` (shu mahsulot **tayyorlanganlari**), `page?`, `limit?` | `Page<Production>` (yangisi birinchi) — web oxirgisini (`limit=1`) formadagi "sarflandi" ro'yxatini oldindan to'ldirishga va "chelak bilan" switchini tiklashga (`packSize` bor — yoqiq) oladi | |
+| `POST /productions` | 2026-11-18: `{ ingredientId, qty, items: { ingredientId, qty }[], note?: string ≤1000, packed?: boolean }` — tayyor mahsulot va chiqqan miqdor, sarflanganlar; hamma miqdor **qadoqsiz** (kg / l / dona), > 0. **`packed: true`** (2026-11-24, "chelak bilan") — faqat qadoqli kg / l tayyor mahsulotda: `qty` — qadoq (chelak) soni, kasr ham (4,5); qadoqli kg / l sarflangan (Mayonez Milter, 1 dona = 3 000 g) ham **qadoqda** (`4` → 12 000 g), qolganlari qadoqsiz, tuxum kabi donali qadoq — donada | `201 Production` — doim **markaziy** omborda, bitta tranzaksiyada: sarflanganlar ayriladi (qoldiqdan oshmaydi, bir mahsulot ikki qatorda — jami), tayyor mahsulot qo'shiladi (`production` harakatlari, "Tayyorlash №N"); hammasining narxi bo'lsa — tayyor mahsulotning `lastPrice` = `cost` ÷ chiqqan miqdor (uning hisob birligida), aks holda `cost: null` va narx o'zgarmaydi. `packed` da: `packSize` = sarflangan kg / l lar jami (1 ml = 1 g, donali kirmaydi) ÷ `qty`, butun g (13 300 g ÷ 5 = 2 660); omborga `qty × packSize` qo'shiladi, **tayyor mahsulotning `packSize` i shunga yangilanadi**, narx — 1 yangi qadoqqa (`cost` ÷ `qty`; `cost: null` bo'lsa eski narx yangi qadoqqa o'giriladi); qadoqda yozilgan qatorlarda `items[].packSize` | `empty_order`, `not_found`, `invalid_qty` (≤ 0 yoki asosiy birlikda 0 ga yaxlitlanadi — 0,0001 kg; `packed` da og'irlik yo'q — faqat donali sarflangan — `detail: packSize`), `invalid_input` (tayyor mahsulot sarflanganlar orasida — `detail: items`; `packed` qadoqsiz yoki donali tayyor mahsulotga — `detail: packed`), `insufficient_stock` |
 
 `lastPrice` — 1 birlik (kg / l / dona; qadoqli — 1 dona) narxi, so'm, butun ≥ 0; admin ham, ta'minotchi ham yuboradi
 (2026-11-15 gacha — faqat admin, ta'minotchiga `403 forbidden` edi). Yuborilmasa — o'zgarmaydi, `null` — narxsiz.
@@ -1160,6 +1162,13 @@ kirim qilingan; oshpaz katlet yasab "48 kg go'sht, 20 ta tuxum, 1 l yog' ketdi" 
 Miqdorlar qadoqsiz: qadoqli tuxum ham **donada** (`20`, "0,67 qadoq" emas). Katlet — oddiy ombor mahsuloti (`pcs`):
 filialga ko'chirish bilan yuboriladi, burger retseptida "katlet — 1". Telegram "kam qoldi" faqat filial omborlari
 bo'yicha — tayyorlash (markazda) xabar yubormaydi.
+
+**Chelak bilan** (2026-11-24, `packed: true`) — sous kabi qadoqli kg / l mahsulot: "4 chelak Mayonez Milter (3 kg lik),
+soya 500 ml, chili 200 g, ko'kat 200 g, chesnok 400 g → 5 chelak Chesnok sousi". Chiqqani chelak sonida, Milter ham
+chelakda; server 1 chelak og'irligini hisoblaydi — 13 300 g ÷ 5 = **2 660 g** — va Chesnok sousining qadog'ini shunga
+yangilaydi: filialga ko'chirishda 1 chelak = 2 660 g, taom retseptida grammda (30 g). Har partiyada qadoq shu safargi
+og'irlikka o'zgaradi (oldingi partiyadan qolgan chelak — grammda o'zgarmaydi, ko'rinishi "6 dona + 20 g" bo'lishi
+mumkin). Katlet kabi qadoqsiz mahsulotda switch yo'q — avvalgidek.
 
 **Norma** (`yieldNorm`, 2026-11-19, faqat admin) — bir marta o'lchangan namuna: 20 ta tovuq, 64 kg → 34,5 kg yarim
 tayyor go'sht + 5 kg qanot (24,5 kg suyak). `{ qty, outputs: { ingredientId, qty }[] }`, miqdorlar — har mahsulotning

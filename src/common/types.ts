@@ -46,11 +46,13 @@ export interface TransferItem {
 
 /**
  * Tayyorlashda sarflangan mahsulot. Miqdor **qadoqsiz** birlikda — kg / l / dona (oshpaz "20 ta tuxum" deydi, "0,67
- * qadoq" emas): qadoq hajmi bu yerda ishlatilmaydi, shuning uchun saqlanmaydi.
+ * qadoq" emas). "Chelak bilan" tayyorlashda (2026-11-24) qadoqli kg / l mahsulot (Mayonez Milter) — qadoqda: shunda
+ * [packSize] — o'sha paytdagi qadoq hajmi (asosiy birlikda); qadoqsiz qatorda (va eski hujjatlarda) yo'q.
  */
 export interface ProductionItem {
   ingredientId: string;
   qty: number;
+  packSize?: number;
 }
 
 export interface OrderItem {

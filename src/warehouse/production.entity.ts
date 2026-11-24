@@ -24,9 +24,17 @@ export class Production {
   @Column({ type: 'varchar', length: ID_LENGTH })
   ingredientId: string;
 
-  /** chiqqan miqdor, kg / l / dona (qadoqsiz) */
+  /** chiqqan miqdor, kg / l / dona (qadoqsiz); "chelak bilan" ([packSize] bor) — qadoqda: 5 chelak */
   @Column({ type: 'double precision' })
   qty: number;
+
+  /**
+   * "Chelak (qadoq) bilan" (2026-11-24): shu safargi 1 qadoq og'irligi, asosiy birlikda — sarflangan kg / l lar jami ÷
+   * chiqqan qadoq soni (13 300 g ÷ 5 = 2 660 g); tayyor mahsulotning qadoq hajmi ham shunga yangilanadi. `null` —
+   * qadoqsiz (katlet).
+   */
+  @Column({ type: 'int', nullable: true })
+  packSize: number | null;
 
   /** sarflangan mahsulotlar — doim hujjat bilan birga o'qiladi */
   @Column({ type: 'jsonb' })
