@@ -13,7 +13,7 @@ import { producedUnitPrice, productionCost } from '../domain/production';
 import { convertPrice, fromBase, sameScale, toBase, unitSize } from '../domain/units';
 import { normOutputPrice, normSplit, type YieldNorm } from '../domain/yield-norm';
 import { IngredientGroup } from './ingredient-group.entity';
-import { Ingredient } from './ingredient.entity';
+import { compareIngredients, Ingredient } from './ingredient.entity';
 import { Production } from './production.entity';
 import { PurchaseEvents } from './purchase-events';
 import { Purchase } from './purchase.entity';
@@ -119,7 +119,7 @@ export class WarehouseService {
   }
 
   ingredients() {
-    return this.dataSource.manager.find(Ingredient, { order: { group: 'ASC', id: 'ASC' } });
+    return this.dataSource.manager.find(Ingredient, { order: { group: 'ASC', sortOrder: 'ASC', id: 'ASC' } });
   }
 
   /**
@@ -207,6 +207,8 @@ export class WarehouseService {
         await em.update(Ingredient, id, {
           name,
           group: input.group,
+          // boshqa guruhga o'tgani — o'sha guruh oxiriga
+          ...(input.group !== current.group && { sortOrder: await this.nextSortOrder(em, input.group) }),
           active: input.active,
           ...(input.consumable !== undefined && { consumable: input.consumable }),
           ...(reunit && { unit }),
@@ -237,11 +239,46 @@ export class WarehouseService {
         consumable: input.consumable ?? false,
         yieldNorm: norm ?? null,
         cookYield: cookYield ?? null,
+        sortOrder: await this.nextSortOrder(em, input.group),
         active: input.active,
       };
       await em.insert(Ingredient, ingredient);
       return ingredient;
     });
+  }
+
+  /**
+   * Mahsulotni o'z guruhi ichida bir pog'ona yuqoriga (-1) yoki pastga (+1) — faqat admin (2026-11-24); chetda bo'lsa
+   * o'zgarmaydi. Guruh 1, 2, 3… qilib qayta raqamlanadi (odatda faqat ikkitasi o'zgaradi): bir paytda qo'shilib teng
+   * `sortOrder` olganlar ham suriladi. Guruhdagilar `id` tartibida qulflanadi — ikki surish bir-birini kutib qolmasin.
+   */
+  async moveIngredient(id: string, direction: -1 | 1): Promise<void> {
+    await this.dataSource.transaction(async (em) => {
+      const { group } = await this.getIngredient(em, id);
+      const siblings = await em.find(Ingredient, {
+        where: { group },
+        order: { id: 'ASC' },
+        lock: { mode: 'pessimistic_write' },
+      });
+      siblings.sort(compareIngredients);
+      const index = siblings.findIndex((ingredient) => ingredient.id === id);
+      const other = index + direction;
+      // index < 0 — shu orada boshqa guruhga o'tkazilgan
+      if (index < 0 || other < 0 || other >= siblings.length) return;
+      [siblings[index], siblings[other]] = [siblings[other], siblings[index]];
+      for (const [position, ingredient] of siblings.entries()) {
+        if (ingredient.sortOrder !== position + 1) await em.update(Ingredient, ingredient.id, { sortOrder: position + 1 });
+      }
+    });
+  }
+
+  /** Guruh oxiri: undagi eng katta `sortOrder` + 1 (bo'sh guruhda — 1). */
+  private async nextSortOrder(em: EntityManager, group: string): Promise<number> {
+    const [row] = await em.query<{ max: number | null }[]>(
+      `SELECT MAX("sortOrder") AS max FROM ingredients WHERE "group" = $1`,
+      [group],
+    );
+    return Math.max(0, row?.max ?? 0) + 1;
   }
 
   /**

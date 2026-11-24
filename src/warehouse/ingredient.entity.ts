@@ -74,6 +74,18 @@ export class Ingredient {
   @Column('int', { nullable: true })
   cookYield: number | null;
 
+  /**
+   * Guruh ichidagi tartib (2026-11-24, faqat admin suradi — `WarehouseService.moveIngredient`): omborda «Mahsulotlar»,
+   * «Qoldiqlar» va kirim / ko'chirishdagi tanlash ro'yxati shu tartibda. Faqat guruh ichida ma'noli (har guruh — 1, 2,
+   * 3…); teng qiymatlar — `id` bo'yicha (`compareIngredients`). Yangi mahsulot va guruhi o'zgargani — guruh oxiriga.
+   */
+  @Column({ type: 'int', default: 0 })
+  sortOrder: number;
+
   @Column({ default: true })
   active: boolean;
 }
+
+/** Guruh ichidagi tartib: `sortOrder`, teng bo'lsa — `id` (web ham shunday saralaydi). */
+export const compareIngredients = (a: Ingredient, b: Ingredient): number =>
+  a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);

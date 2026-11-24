@@ -433,7 +433,7 @@ export function buildBase(now: Date): DemoBase {
       inComposition,
     })),
     ingredients: INGREDIENT_GROUPS.flatMap(([group, rows]) =>
-      rows.map(([id, name, unit, price]): Ingredient => ({
+      rows.map(([id, name, unit, price], index): Ingredient => ({
         id,
         name,
         group,
@@ -443,6 +443,7 @@ export function buildBase(now: Date): DemoBase {
         consumable: false,
         yieldNorm: null,
         cookYield: null,
+        sortOrder: index + 1,
         active: true,
       })),
     ),

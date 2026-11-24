@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import type { AuthUser } from '../auth/auth.types';
 import { CurrentUser, Roles } from '../auth/decorators';
+import { MoveDto } from '../menu/menu.dto';
 import {
   ApprovePurchaseDto,
   CreateIngredientDto,
@@ -54,6 +55,14 @@ export class WarehouseController {
   @Get('ingredients/:id/usage')
   ingredientUsage(@Param('id') id: string) {
     return this.warehouse.ingredientUsage(id);
+  }
+
+  /** Guruh ichida bir pog'ona yuqoriga (-1) yoki pastga (+1) — faqat admin (2026-11-24); chetda bo'lsa o'zgarmaydi. */
+  @Roles('admin')
+  @Post('ingredients/:id/move')
+  @HttpCode(204)
+  async moveIngredient(@Param('id') id: string, @Body() dto: MoveDto) {
+    await this.warehouse.moveIngredient(id, dto.direction);
   }
 
   /** Faqat hech qayerda ishlatilmagan mahsulot (retsept, kirim, ko'chirish, harakat) — aks holda `in_use`. */

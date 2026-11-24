@@ -29,6 +29,7 @@ import { MobilePayments1793910000000 } from './1793910000000-MobilePayments';
 import { YieldNorms1793920000000 } from './1793920000000-YieldNorms';
 import { MobileCards1793930000000 } from './1793930000000-MobileCards';
 import { IngredientGroups1793940000000 } from './1793940000000-IngredientGroups';
+import { IngredientSortOrder1793950000000 } from './1793950000000-IngredientSortOrder';
 
 /** Barcha migratsiyalar tartib bilan. Yangisi `npm run migration:generate -- src/database/migrations/<Nom>` dan keyin shu yerga. */
 export const MIGRATIONS: Function[] = [
@@ -63,4 +64,5 @@ export const MIGRATIONS: Function[] = [
   YieldNorms1793920000000,
   MobileCards1793930000000,
   IngredientGroups1793940000000,
+  IngredientSortOrder1793950000000,
 ];

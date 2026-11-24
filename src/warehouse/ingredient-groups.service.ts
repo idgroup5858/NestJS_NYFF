@@ -39,15 +39,20 @@ export class IngredientGroupsService {
   }
 
   /**
-   * Guruhni o'chirish: ichidagi mahsulotlar (faol bo'lmaganlari ham) "Boshqa" ga o'tadi — web buni tasdiqlash oynasida
-   * oldindan aytadi. "Boshqa" — `invalid_input`. Guruh qatori qulflanadi: shu paytda saqlanayotgan mahsulot (u ham
-   * guruhni qulflab tekshiradi) o'tmay qolmasin.
+   * Guruhni o'chirish: ichidagi mahsulotlar (faol bo'lmaganlari ham) "Boshqa" ning oxiriga, o'z tartibida o'tadi — web
+   * buni tasdiqlash oynasida oldindan aytadi. "Boshqa" — `invalid_input`. Guruh qatori qulflanadi: shu paytda
+   * saqlanayotgan mahsulot (u ham guruhni qulflab tekshiradi) o'tmay qolmasin.
    */
   async remove(id: string): Promise<void> {
     if (id === OTHER_GROUP_ID) fail('invalid_input', OTHER_GROUP_ID);
     await this.dataSource.transaction(async (em) => {
       await this.get(em, id, true);
-      await em.update(Ingredient, { group: id }, { group: OTHER_GROUP_ID });
+      const [row] = await em.query<{ max: number | null }[]>(
+        `SELECT MAX("sortOrder") AS max FROM ingredients WHERE "group" = $1`,
+        [OTHER_GROUP_ID],
+      );
+      const offset = Math.max(0, row?.max ?? 0);
+      await em.update(Ingredient, { group: id }, { group: OTHER_GROUP_ID, sortOrder: () => `"sortOrder" + ${offset}` });
       await em.delete(IngredientGroup, { id });
     });
   }
