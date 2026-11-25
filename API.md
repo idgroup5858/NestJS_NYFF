@@ -193,6 +193,7 @@ error" }`). `code` bo'lmasa — umumiy "Xatolik yuz berdi" ko'rsating.
 | `telegram_token_invalid` | 400 | ✔ | Bot tokeni noto'g'ri — @BotFather bergan tokenni to'liq nusxalang | `PUT /telegram/token`: shakli `123456789:AA…` emas yoki Telegram rad etdi |
 | `telegram_unreachable` | 502 | ✔ | Telegram serveriga ulanib bo'lmadi — internetni tekshiring | tokenni tekshirishda tarmoq xatosi |
 | `telegram_not_connected` | 409 | ✔ | Avval bot tokenini kiriting | `POST /telegram/link` — bot yo'q |
+| `telegram_bot_taken` | 409 | ✔ | Bu bot boshqa vazifaga ulangan — @BotFather'da yangi bot yarating | `PUT /telegram/token`, `PUT /telegram/stock/token`: shu bot ikkinchi joyga (asosiy / ombor boti) ulangan |
 | `faceid_checkin_required` | 409 | ✔ | Terminalda «Kirish» ni bosib, yuzingizni ko'rsating | FaceID filiali ([15](#15-faceid-filial-hr-tizimi)): `POST /auth/login` (yangi smena — «Kirish» 10 daqiqa ichida; ochiq smena — oxirgi o'tishi shu filialda «Kirish», 16 soat ichida), `POST /auth/unlock`, `POST /shifts/current` (yangi smena). PIN to'g'ri bo'lgandan keyin |
 | `faceid_checkout_required` | 409 | ✔ | Terminalda «Chiqish» ni bosib, yuzingizni ko'rsating | FaceID filiali: `POST /shifts/current/close` — oxirgi o'tishi shu filialda «Chiqish», 10 daqiqa ichida |
 | `employee_no_taken` | 409 | ✔ | Bu tabel raqami shu filialda boshqa xodimda | `POST /users`, `PATCH /users/:id` — `employeeNos` dagi raqam shu filialda boshqa kassirda (`detail`: o'sha kassir "Ism Familiya") |
@@ -1093,7 +1094,8 @@ uni kutmaydi.
 
 Hammasi — `admin` va `supplier`; faqat `admin`: birlikni o'zgartirish, norma va pishganda chiqishi (2026-11-19),
 `GET /ingredients/:id/usage`, qoldiqni 0 ga tushirish, eski kirimni tasdiqlash / rad etish, guruhlarni boshqarish (2026-11-23; o'qish — ikkalasi ham), mahsulotlarni guruh ichida surish (2026-11-24). Narx (`lastPrice`) va qoldiqni qo'lda yozish — ikkalasi ham (2026-11-15). 2026-11-08 dan kirim **tasdiqsiz**:
-narxi bilan darhol omborga qo'shiladi va ulangan admin Telegram chatlariga "📦 Yangi kirim" xabari ketadi (mahsulot,
+narxi bilan darhol omborga qo'shiladi va admin Telegram chatlariga (2026-11-25 dan — ombor botiga, u ulanmagan bo'lsa
+asosiy botga, [13](#13-ai-yordamchi-va-telegram-bot)) "📦 Yangi kirim" xabari ketadi (mahsulot,
 miqdor, 1 birlik narxi, qator summasi, kirim summasi, ombor, kim kiritdi; normasi bor mahsulotda — "omborga: Go'sht
 34,5 kg, Qanot 5 kg").
 
@@ -1624,8 +1626,23 @@ interface TelegramStatus {
 | `DELETE /telegram/token` | | `204` — bot to'xtaydi, token, chatlar va linklar o'chadi | |
 | `POST /telegram/link` | | `200 TelegramStatus` — yangi start link; eskisi ishlamaydi, ulangan chatlar qoladi | `telegram_not_connected` |
 | `DELETE /telegram/chats/:chatId` | | `204` — chat uziladi (unga xabar boradi) | `not_found` |
+| `GET /telegram/stock`, `PUT /telegram/stock/token`, `DELETE /telegram/stock/token`, `POST /telegram/stock/link`, `DELETE /telegram/stock/chats/:chatId` | yuqoridagidek | yuqoridagidek — **ombor boti** uchun (pastda) | yuqoridagidek; `PUT .../token` ga ikkinchi botning tokeni — `409 telegram_bot_taken` |
 
 Hamma endpoint — faqat `admin` (boshqa rolga `403 forbidden`). Token javobda hech qachon qaytmaydi.
+
+**Ikki bot** (2026-11-25). Har biri o'z tokeni, start linklari va chatlari bilan (bitta odam ikkalasiga ulansa — chat id
+bir xil, kalit `telegram_chats (bot, chatId)`):
+
+| Bot | Nima keladi |
+|---|---|
+| **Asosiy** (`/telegram/*`, `bot = 'main'`) | smena hisoboti, AI savollar (pastdagi jadval), FaceID ruxsati, oylik zaxira nusxa |
+| **Ombor boti** (`/telegram/stock/*`, `bot = 'stock'`) | "📦 Yangi kirim" va "⚠️ Kam qoldi". Ulanmagan bo'lsa (token yo'q) — bu ikkisi **asosiy botga** (avvalgidek); ulangan, lekin chat yo'q — hech kimga |
+
+Ombor boti savolga javob bermaydi: `/start <kod>` — "Ulandingiz, <ism>! Bu botga yangi kirimlar va filiallarda kam
+qolgan mahsulotlar haqida xabar keladi."; ulangan chatdagi boshqa xabarga — "Bu bot faqat xabar beradi… Savollar va
+smena hisobotlari — @<asosiy bot> da."; ulanmagan chatga — rad matni. Buyruqlar menyusi yo'q (ulashda
+`deleteMyCommands`). Bitta botni ikkala joyga ulab bo'lmaydi (`telegram_bot_taken`). Ombor botini o'chirish — faqat
+uning tokeni, chatlari va linklari o'chadi.
 
 **Telegram oqimi.** Admin @BotFather'da bot ochadi → tokenni "AI → Telegram" ga kiritadi → panelda start link (QR bilan)
 chiqadi, muddati yo'q → direktor linkni ochib "Start" bosadi → bot `/start <kod>` oladi va chatni shu adminga bog'laydi →
@@ -1646,8 +1663,8 @@ talab qiladi). Faqat shaxsiy chatlar; guruh xabarlari e'tiborsiz.
 
 **Smena hisoboti.** Smena yopilganda (kassir "Smenani topshirish", admin `POST /shifts/:id/close` yoki 2026-11-17 dan —
 avtomatik: kassir topshirmay ketgan, shu filialga boshqa kassir kirdi; sarlavha "Smena avtomatik yopildi — <filial>" va
-"⚠️ Kassir smenani topshirmagan — <kirgan kassir> kirganda yopildi. Naqd pulni tekshiring" qatori) bot ulangan
-hamma chatlarga (xodimi faol admin bo'lsa) oddiy matnli xabar yuboradi — AI'siz, adabiy tilda, AI xotirasiga yozilmaydi
+"⚠️ Kassir smenani topshirmagan — <kirgan kassir> kirganda yopildi. Naqd pulni tekshiring" qatori) **asosiy** botga
+ulangan hamma chatlarga (xodimi faol admin bo'lsa) oddiy matnli xabar yuboradi — AI'siz, adabiy tilda, AI xotirasiga yozilmaydi
 (`src/telegram/shift-report.ts`): filial, kassir, admin yopgan bo'lsa — uning ismi, ochilgan va yopilgan vaqt (davomiyligi
 bilan), to'langan buyurtmalar soni, tushum va to'lov turlari (kassadagi `ShiftWithSummary.summary` bilan bir xil), o'rtacha
 chek, bekor qilinganlar (soni va summasi), buyurtma turi (soni va summa) va manba bo'yicha, eng ko'p sotilgan 5 taom,
@@ -1658,7 +1675,7 @@ faol mahsulotlarning hammasi, nomi bo'yicha ("Ketchup — 2 dona + 550 g (chegar
 
 **Kam qoldi** (2026-11-04, `src/telegram/low-stock.ts`). **Filial** omborida mahsulot qoldig'i chegaradan pastga
 tushgan zahoti (avval `qty ≥ minQty`, shu o'zgarish bilan `qty < minQty`; sotuv, filialdan ko'chirish, offline sync)
-hamma admin chatlariga oddiy matnli xabar — AI'siz, adabiy tilda:
+admin chatlariga (2026-11-25 dan — **ombor botiga**, u ulanmagan bo'lsa asosiy botga) oddiy matnli xabar — AI'siz, adabiy tilda:
 
 ```
 ⚠️ Luchvoy filialida kam qolgan mahsulotlar:

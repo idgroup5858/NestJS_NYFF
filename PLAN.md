@@ -634,3 +634,10 @@ Asos: frontend `src/domain/types.ts` (jadvallar), `src/domain/logic/*` (qoidalar
   `Production.packSize`, `ProductionItem.packSize`, `api.productions.create` (`packed`), `domain/production.ts`
   (`packedLine`, `packWeight`), `ProductionPage` (switch — oxirgi tayyorlashdan tiklanadi, "Jami → 1 dona", tarix),
   `LinesEditor` (`packed`), i18n `production.packed` / `packedHint` / `packTotal`
+- [x] **38. Ikkinchi Telegram bot — ombor boti** (2026-11-25) — yangi kirim va "kam qoldi" — ombor botiga (ulanmagan
+  bo'lsa — asosiy botga), asosiy botda — smena hisoboti, AI, FaceID, zaxira. `TelegramChat.bot` (`main` / `stock`,
+  migratsiya `TelegramStockBot`: kalit `(bot, chatId)`, eski chatlar — `main`), `TelegramService` (har bot — o'z tokeni,
+  `settings.telegram_stock_*`, start linklari, polling; `stockTargets`, `handleStockUpdate` — faqat ulanish),
+  `/telegram/stock/*`, xato `telegram_bot_taken`; test (`telegram-stock-bot.db-spec.ts`), API.md 3, 7, 13. Web:
+  `TelegramBotSlot`, `useTelegramStatus(bot)`, `api.telegram.*(…, bot)`, `TelegramPage` («Asosiy bot | Ombor boti»,
+  `?bot=stock`), i18n `ai.telegram.bots` / `botHint` / `stock`

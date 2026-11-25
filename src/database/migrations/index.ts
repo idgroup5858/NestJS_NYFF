@@ -31,6 +31,7 @@ import { MobileCards1793930000000 } from './1793930000000-MobileCards';
 import { IngredientGroups1793940000000 } from './1793940000000-IngredientGroups';
 import { IngredientSortOrder1793950000000 } from './1793950000000-IngredientSortOrder';
 import { ProductionPackSize1793960000000 } from './1793960000000-ProductionPackSize';
+import { TelegramStockBot1793970000000 } from './1793970000000-TelegramStockBot';
 
 /** Barcha migratsiyalar tartib bilan. Yangisi `npm run migration:generate -- src/database/migrations/<Nom>` dan keyin shu yerga. */
 export const MIGRATIONS: Function[] = [
@@ -67,4 +68,5 @@ export const MIGRATIONS: Function[] = [
   IngredientGroups1793940000000,
   IngredientSortOrder1793950000000,
   ProductionPackSize1793960000000,
+  TelegramStockBot1793970000000,
 ];

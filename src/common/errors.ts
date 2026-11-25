@@ -65,6 +65,7 @@ export type ErrorCode =
   | 'telegram_token_invalid'
   | 'telegram_unreachable'
   | 'telegram_not_connected'
+  | 'telegram_bot_taken'
   // ── FaceID (filial terminali → HR → markaz) ──
   | 'faceid_checkin_required'
   | 'faceid_checkout_required'
@@ -99,6 +100,7 @@ const STATUS: Partial<Record<ErrorCode, HttpStatus>> = {
   in_use: HttpStatus.CONFLICT,
   image_in_use: HttpStatus.CONFLICT,
   telegram_not_connected: HttpStatus.CONFLICT,
+  telegram_bot_taken: HttpStatus.CONFLICT,
   faceid_checkin_required: HttpStatus.CONFLICT,
   faceid_checkout_required: HttpStatus.CONFLICT,
   employee_no_taken: HttpStatus.CONFLICT,
@@ -167,6 +169,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   telegram_token_invalid: "Bot tokeni noto'g'ri — @BotFather bergan tokenni to'liq nusxalang",
   telegram_unreachable: "Telegram serveriga ulanib bo'lmadi — internetni tekshiring",
   telegram_not_connected: 'Avval bot tokenini kiriting',
+  telegram_bot_taken: "Bu bot boshqa vazifaga ulangan — @BotFather'da yangi bot yarating",
   faceid_checkin_required: "Terminalda «Kirish» ni bosib, yuzingizni ko'rsating",
   faceid_checkout_required: "Terminalda «Chiqish» ni bosib, yuzingizni ko'rsating",
   employee_no_taken: 'Bu tabel raqami shu filialda boshqa xodimda',

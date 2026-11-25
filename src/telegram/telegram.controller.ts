@@ -4,7 +4,10 @@ import { CurrentUser, Roles } from '../auth/decorators';
 import { ConnectBotDto } from './telegram.dto';
 import { TelegramService } from './telegram.service';
 
-/** Telegram bot sozlamasi (admin "AI → Telegram"). Javob — bot holati, shu adminning start linki va ulangan chatlar. */
+/**
+ * Telegram botlar sozlamasi (admin "AI → Telegram"). Javob — bot holati, shu adminning start linki va ulangan chatlar.
+ * `/telegram/*` — asosiy bot (AI, smena hisoboti, FaceID, zaxira), `/telegram/stock/*` — ombor boti (kirim, kam qoldi).
+ */
 @Roles('admin')
 @Controller('telegram')
 export class TelegramController {
@@ -39,5 +42,36 @@ export class TelegramController {
   @HttpCode(204)
   async unlink(@Param('chatId') chatId: string) {
     await this.telegram.unlink(chatId);
+  }
+
+  // ───────────────────────── ombor boti ─────────────────────────
+
+  @Get('stock')
+  stockStatus(@CurrentUser() user: AuthUser) {
+    return this.telegram.status(user, 'stock');
+  }
+
+  @Put('stock/token')
+  connectStock(@Body() dto: ConnectBotDto, @CurrentUser() user: AuthUser) {
+    return this.telegram.connect(dto.token, user, 'stock');
+  }
+
+  /** Ombor botini o'chirish — kirim va kam qoldi xabarlari yana asosiy botga ketadi. */
+  @Delete('stock/token')
+  @HttpCode(204)
+  async disconnectStock() {
+    await this.telegram.disconnect('stock');
+  }
+
+  @Post('stock/link')
+  @HttpCode(200)
+  regenerateStockLink(@CurrentUser() user: AuthUser) {
+    return this.telegram.regenerateLink(user, 'stock');
+  }
+
+  @Delete('stock/chats/:chatId')
+  @HttpCode(204)
+  async unlinkStock(@Param('chatId') chatId: string) {
+    await this.telegram.unlink(chatId, 'stock');
   }
 }
