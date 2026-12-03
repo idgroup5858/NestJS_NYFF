@@ -91,13 +91,13 @@ export class MenuService {
   }
 
   /**
-   * Taom: narxi butun son > 0, retseptda kamida bitta mahsulot bo'lishi shart (sotuvda ombordan nima ayrilishi aniq
+   * Taom: narxi butun son ≥ 0 (0 — bepul, masalan sous), retseptda kamida bitta mahsulot bo'lishi shart (sotuvda ombordan nima ayrilishi aniq
    * bo'lsin). Vaqtincha sotilmaydigan filiallar — mavjud filiallar (takrorlari olib tashlanadi).
    */
   async saveProduct(input: SaveProductDto & { id?: string }): Promise<Product> {
     const em = this.dataSource.manager;
     const name = cleanName(input.name);
-    if (!Number.isInteger(input.price) || input.price <= 0) fail('invalid_price');
+    if (!Number.isInteger(input.price) || input.price < 0) fail('invalid_price');
     await this.getCategory(em, input.categoryId);
     const unavailableBranchIds = [...new Set(input.unavailableBranchIds)];
     const branchIds = new Set((await em.findBy(Branch, { id: In(unavailableBranchIds) })).map((b) => b.id));

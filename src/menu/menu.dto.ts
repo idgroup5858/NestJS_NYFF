@@ -57,7 +57,7 @@ export class SaveProductDto {
   @Type(() => RecipeLineDto)
   recipe: RecipeLineDto[];
 
-  /** barcha filiallarda bir xil narx, so'm — butun son > 0 (servisda `invalid_price`) */
+  /** barcha filiallarda bir xil narx, so'm — butun son ≥ 0, 0 — bepul taom (servisda `invalid_price`) */
   @IsNumber()
   price: number;
 

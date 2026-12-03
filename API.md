@@ -147,7 +147,7 @@ error" }`). `code` bo'lmasa — umumiy "Xatolik yuz berdi" ko'rsating.
 | `product_unavailable` | 400 | | Bu taom hozir sotuvda yo'q | taom faol emas / shu filialda vaqtincha sotilmaydi (`detail`: productId) |
 | `dine_in_only` | 400 | | Bu taom faqat zalda beriladi — olib ketish va dostavkaga yo'q | `dineInOnly` taom olib ketish / dostavka buyurtmasida (`detail`: productId) |
 | `invalid_qty` | 400 | | Miqdor noto'g'ri | buyurtmada qty butun ≥ 1 emas; hujjatda qty ≤ 0; retseptda / chegarada butun emas |
-| `invalid_price` | 400 | | Narx kiritilmagan | taom narxi butun > 0 emas; kirim qatorida narx manfiy / kasr yoki narx ham, `lastPrice` ham yo'q (`detail`: ingredientId); eski kirimni tasdiqlashda narx yo'q / manfiy |
+| `invalid_price` | 400 | | Narx kiritilmagan | taom narxi butun ≥ 0 emas (0 — bepul taom); kirim qatorida narx manfiy / kasr yoki narx ham, `lastPrice` ham yo'q (`detail`: ingredientId); eski kirimni tasdiqlashda narx yo'q / manfiy |
 | `invalid_status` | 409 | | Holat allaqachon o'zgargan | buyurtma holati o'tishga mos emas; mobil `dine_in` (`detail`: `mobile dine_in`) |
 | `already_decided` | 409 | | Bu kirim allaqachon ko'rib chiqilgan | kirim qabul qilingan / tasdiqlangan / rad etilgan (yangi kirim — doim qabul qilingan) |
 | `same_warehouse` | 400 | | Bir xil omborga ko'chirib bo'lmaydi | |
@@ -998,7 +998,7 @@ hudud o'chiriladi; 1–2 nuqta — `zone_too_small`; `fallbackBranchId` filialni
 | `DELETE /categories/:id` | admin | | `204` | `not_found`, `in_use` (`products` — ichida taom bor, faol bo'lmagani ham) |
 | `POST /categories/:id/move` | admin | `{ direction: -1 \| 1 }` (−1 — yuqoriga) | `204`; chetda bo'lsa o'zgarmaydi | `not_found` |
 | `GET /products` | admin | | `Product[]` | |
-| `POST /products` | admin | `{ categoryId, name: LocalizedText, image: string ≤255, recipe: { ingredientId, qty }[], price: number, unavailableBranchIds: string[], active: boolean, kitchen?: boolean, truck?: boolean, dineInOnly?: boolean }` (`kitchen` berilmasa — `true`, `truck` va `dineInOnly` — `false`) | `201 Product` | `name_required`, `invalid_price` (narx butun > 0 emas), `not_found` (kategoriya / mahsulot / filial), `invalid_qty` (qty butun ≥ 1 emas), `recipe_required` |
+| `POST /products` | admin | `{ categoryId, name: LocalizedText, image: string ≤255, recipe: { ingredientId, qty }[], price: number, unavailableBranchIds: string[], active: boolean, kitchen?: boolean, truck?: boolean, dineInOnly?: boolean }` (`kitchen` berilmasa — `true`, `truck` va `dineInOnly` — `false`) | `201 Product` | `name_required`, `invalid_price` (narx butun ≥ 0 emas; `0` — bepul taom), `not_found` (kategoriya / mahsulot / filial), `invalid_qty` (qty butun ≥ 1 emas), `recipe_required` |
 | `PATCH /products/:id` | admin | xuddi shunday (to'liq; `kitchen`, `truck`, `dineInOnly` berilmasa — o'zgarmaydi) | `Product` | xuddi shunday |
 | `DELETE /products/:id` | admin | | `204` (rasm fayli qoladi — galereyada boshqasi ham ishlatishi mumkin) | `not_found`, `in_use` (`orders` — biror buyurtmada bor, bekor qilingani ham) |
 | `POST /products/:id/move` | admin | `{ direction: -1 \| 1 }` — o'z kategoriyasi ichida | `204` | `not_found` |
