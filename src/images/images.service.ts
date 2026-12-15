@@ -10,8 +10,11 @@ import { Category } from '../menu/category.entity';
 import { Product } from '../menu/product.entity';
 import { imagesDir } from './images-dir';
 
-/** Admin rasm tanlaydigan papkalar (`uploads` ichida; kategoriya ikonkalari — web ilovaning o'zida, bu yerda yo'q). */
-export const IMAGE_FOLDERS = ['products', 'categories'] as const;
+/**
+ * Admin rasm tanlaydigan papkalar (`uploads` ichida; kategoriya ikonkalari — web ilovaning o'zida, bu yerda yo'q).
+ * `ads` — kiosk menyusi tepasidagi reklama rasmlari (keng banner, taom rasmlari bilan aralashmasin).
+ */
+export const IMAGE_FOLDERS = ['products', 'categories', 'ads'] as const;
 export type ImageFolder = (typeof IMAGE_FOLDERS)[number];
 
 /** Yuklanadigan rasm hajmi chegarasi. */
@@ -80,6 +83,59 @@ export const DEFAULT_KIOSK_IMAGES = [
 /** Kiosk rasmi — faqat `uploads` dagi rasm yo'li (`/images/products/x.png`), boshqa sayt manzili emas. */
 const IMAGE_PATH = /^\/images\/(products|categories)\/[^/\\]+$/;
 
+/** Kiosk reklamasi rasmi — `uploads/ads` (taom / kategoriya rasmi ham bo'ladi), boshqa sayt manzili emas. */
+const AD_IMAGE_PATH = /^\/images\/(ads|products|categories)\/[^/\\]+$/;
+
+/** Reklama rasmi bannerga qanday joylashadi: to'ldirib (kesib), to'liq sig'dirib yoki cho'zib. */
+export const AD_FITS = ['cover', 'contain', 'fill'] as const;
+export type AdFit = (typeof AD_FITS)[number];
+/** `cover` da rasmning qaysi qismi ko'rinadi. */
+export const AD_POSITIONS = ['top', 'center', 'bottom'] as const;
+export type AdPosition = (typeof AD_POSITIONS)[number];
+
+export interface KioskAdSlide {
+  image: string;
+  fit: AdFit;
+  position: AdPosition;
+}
+
+/** Kiosk menyusi tepasidagi reklama: rasmlar (tartibi bilan) va almashish oralig'i (soniya). */
+export interface KioskAds {
+  slides: KioskAdSlide[];
+  intervalSec: number;
+}
+
+export const MAX_AD_SLIDES = 10;
+export const AD_INTERVAL_SEC = { min: 2, max: 60 } as const;
+
+/** `settings` kaliti: kiosk reklamasi (JSON `KioskAds`). */
+const KIOSK_ADS_SETTING = 'kiosk_ads';
+
+/** Admin hali reklama qo'ymagan: rasm yo'q — kiosk o'zining standart "Ilovani yuklab oling" bannerini ko'rsatadi. */
+export const DEFAULT_KIOSK_ADS: KioskAds = { slides: [], intervalSec: 5 };
+
+/** Reklama to'g'rimi (saqlashda ham, bazadan o'qishda ham) — to'g'ri bo'lsa faqat ma'lum maydonlar bilan nusxasi. */
+function validAds(value: unknown): KioskAds | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { slides, intervalSec } = value as Partial<KioskAds>;
+  if (!Array.isArray(slides) || slides.length > MAX_AD_SLIDES) return null;
+  if (
+    !Number.isInteger(intervalSec) ||
+    intervalSec! < AD_INTERVAL_SEC.min ||
+    intervalSec! > AD_INTERVAL_SEC.max
+  ) {
+    return null;
+  }
+  const clean: KioskAdSlide[] = [];
+  for (const slide of slides as unknown[]) {
+    const { image, fit, position } = (slide ?? {}) as Partial<KioskAdSlide>;
+    if (typeof image !== 'string' || !AD_IMAGE_PATH.test(image)) return null;
+    if (!AD_FITS.includes(fit!) || !AD_POSITIONS.includes(position!)) return null;
+    clean.push({ image, fit: fit!, position: position! });
+  }
+  return { slides: clean, intervalSec: intervalSec! };
+}
+
 @Injectable()
 export class ImagesService {
   constructor(
@@ -88,7 +144,7 @@ export class ImagesService {
     @InjectRepository(Setting) private readonly settings: Repository<Setting>,
   ) {}
 
-  /** `products` va `categories` papkalaridagi hamma rasm — eng yangisi birinchi. */
+  /** `products`, `categories` va `ads` papkalaridagi hamma rasm — eng yangisi birinchi. */
   async list(): Promise<ImageFile[]> {
     const groups = await Promise.all(
       IMAGE_FOLDERS.map(async (folder) => {
@@ -130,23 +186,25 @@ export class ImagesService {
   }
 
   /**
-   * Rasm faylini papkadan o'chiradi. Taomda, kategoriyada (faol bo'lmaganida ham) yoki kiosk ekranida ishlatilgan
-   * bo'lsa — `image_in_use` (`detail`: qayerda), aks holda u yerlarda bo'sh rasm qolardi.
+   * Rasm faylini papkadan o'chiradi. Taomda, kategoriyada (faol bo'lmaganida ham), kiosk ekranida yoki kiosk
+   * reklamasida ishlatilgan bo'lsa — `image_in_use` (`detail`: qayerda), aks holda u yerlarda bo'sh rasm qolardi.
    */
   async remove(folder: string, name: string): Promise<void> {
     if (!(IMAGE_FOLDERS as readonly string[]).includes(folder)) fail('not_found', folder);
     // faqat papkaning o'zidagi fayl nomi (`../` va boshqa papkalar emas)
     if (/[/\\]/.test(name) || name.startsWith('.') || !READABLE.test(name)) fail('not_found', name);
     const path = `/images/${folder}/${name}`;
-    const [products, categories, kiosk] = await Promise.all([
+    const [products, categories, kiosk, ads] = await Promise.all([
       this.products.countBy({ image: path }),
       this.categories.countBy({ image: path }),
       this.kioskImages(),
+      this.kioskAds(),
     ]);
     const usedIn = [
       products > 0 && `products: ${products}`,
       categories > 0 && `categories: ${categories}`,
       kiosk.includes(path) && 'kiosk',
+      ads.slides.some((slide) => slide.image === path) && 'kiosk_ads',
     ].filter(Boolean);
     if (usedIn.length > 0) fail('image_in_use', usedIn.join(', '));
     try {
@@ -179,6 +237,27 @@ export class ImagesService {
     }
     await this.settings.save({ key: KIOSK_IMAGES_SETTING, value: JSON.stringify(images) });
     return images;
+  }
+
+  /** Kiosk menyusi tepasidagi reklama; hali saqlanmagan yoki buzilgan — standart (rasmsiz: kiosk banneri). */
+  async kioskAds(): Promise<KioskAds> {
+    const stored = await this.settings.findOneBy({ key: KIOSK_ADS_SETTING });
+    if (!stored) return structuredClone(DEFAULT_KIOSK_ADS);
+    try {
+      return validAds(JSON.parse(stored.value)) ?? structuredClone(DEFAULT_KIOSK_ADS);
+    } catch {
+      return structuredClone(DEFAULT_KIOSK_ADS);
+    }
+  }
+
+  /**
+   * Admin saqlagan reklama: ko'pi bilan 10 ta rasm (`uploads` dagi yo'l), joylashuvi (`fit`, `position`) va
+   * almashish oralig'i (2–60 soniya, butun). Bo'sh ro'yxat — kioskda standart banner.
+   */
+  async setKioskAds(input: KioskAds): Promise<KioskAds> {
+    const ads = validAds(input) ?? fail('invalid_input', 'ads');
+    await this.settings.save({ key: KIOSK_ADS_SETTING, value: JSON.stringify(ads) });
+    return ads;
   }
 
   private async info(folder: ImageFolder, name: string): Promise<ImageFile> {

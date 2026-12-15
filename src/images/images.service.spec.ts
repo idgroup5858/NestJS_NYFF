@@ -6,7 +6,15 @@ import type { Repository } from 'typeorm';
 import type { Setting } from '../database/setting.entity';
 import type { Category } from '../menu/category.entity';
 import type { Product } from '../menu/product.entity';
-import { DEFAULT_KIOSK_IMAGES, ImagesService, MAX_IMAGE_BYTES, slugName, type UploadedImage } from './images.service';
+import {
+  DEFAULT_KIOSK_ADS,
+  DEFAULT_KIOSK_IMAGES,
+  ImagesService,
+  MAX_IMAGE_BYTES,
+  slugName,
+  type KioskAds,
+  type UploadedImage,
+} from './images.service';
 
 /** Vaqtinchalik papkada (`IMAGES_DIR`): ro'yxat, nomni tozalash, band nom, rad etiladigan fayllar. */
 
@@ -175,5 +183,51 @@ describe('rasmlar', () => {
     expect(await codeOf(service.setKioskImages(['/images/products/a.png']))).toBe('invalid_input');
     settings.set('kiosk_images', 'buzilgan');
     expect(await service.kioskImages()).toEqual(DEFAULT_KIOSK_IMAGES);
+  });
+
+  it("kiosk reklamasi: saqlanmagan — rasmsiz, 5 soniya; saqlanadi (ortiqcha maydonlarsiz); buzilgan — standart", async () => {
+    expect(await service.kioskAds()).toEqual(DEFAULT_KIOSK_ADS);
+    const ads: KioskAds = {
+      slides: [
+        { image: '/images/ads/aksiya.png', fit: 'cover', position: 'top' },
+        { image: '/images/products/burger.png', fit: 'contain', position: 'center' },
+      ],
+      intervalSec: 8,
+    };
+    const extra = { ...ads, slides: [{ ...ads.slides[0], link: 'https://x.uz' }, ads.slides[1]] };
+    expect(await service.setKioskAds(extra as KioskAds)).toEqual(ads);
+    expect(await service.kioskAds()).toEqual(ads);
+    expect(await service.setKioskAds({ slides: [], intervalSec: 2 })).toEqual({ slides: [], intervalSec: 2 });
+    settings.set('kiosk_ads', 'buzilgan');
+    expect(await service.kioskAds()).toEqual(DEFAULT_KIOSK_ADS);
+    settings.set('kiosk_ads', JSON.stringify({ slides: [{ image: 'https://x.uz/a.png', fit: 'cover', position: 'top' }], intervalSec: 5 }));
+    expect(await service.kioskAds()).toEqual(DEFAULT_KIOSK_ADS);
+  });
+
+  it("kiosk reklamasi rad etiladi: boshqa sayt / '..' yo'li, noma'lum joylashuv, oraliq 2–60 dan tashqari, 10 tadan ko'p", async () => {
+    const slide = { image: '/images/ads/a.png', fit: 'cover', position: 'center' } as const;
+    const bad: unknown[] = [
+      { slides: [{ ...slide, image: 'https://x.uz/a.png' }], intervalSec: 5 },
+      { slides: [{ ...slide, image: '/images/ads/../../a.png' }], intervalSec: 5 },
+      { slides: [{ ...slide, fit: 'stretch' }], intervalSec: 5 },
+      { slides: [{ ...slide, position: 'left' }], intervalSec: 5 },
+      { slides: [slide], intervalSec: 1 },
+      { slides: [slide], intervalSec: 61 },
+      { slides: [slide], intervalSec: 2.5 },
+      { slides: Array.from({ length: 11 }, () => slide), intervalSec: 5 },
+    ];
+    for (const input of bad) expect(await codeOf(service.setKioskAds(input as KioskAds))).toBe('invalid_input');
+    expect(await service.kioskAds()).toEqual(DEFAULT_KIOSK_ADS);
+  });
+
+  it("reklama rasmi: ads papkasiga yuklanadi, ro'yxatda bor; reklamada ishlatilgani o'chmaydi", async () => {
+    const image = await service.upload('ads', png('Aksiya 1+1.png'));
+    expect(image).toMatchObject({ path: '/images/ads/aksiya-1-1.png', folder: 'ads' });
+    expect((await service.list()).map((file) => file.path)).toEqual(['/images/ads/aksiya-1-1.png']);
+    await service.setKioskAds({ slides: [{ image: image.path, fit: 'cover', position: 'center' }], intervalSec: 5 });
+    expect(await codeOf(service.remove('ads', 'aksiya-1-1.png'))).toBe('image_in_use');
+    await service.setKioskAds({ slides: [], intervalSec: 5 });
+    await service.remove('ads', 'aksiya-1-1.png');
+    expect(await exists(join(dir, 'ads', 'aksiya-1-1.png'))).toBe(false);
   });
 });

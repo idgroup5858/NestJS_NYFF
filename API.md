@@ -1002,14 +1002,21 @@ hudud o'chiriladi; 1–2 nuqta — `zone_too_small`; `fallbackBranchId` filialni
 | `PATCH /products/:id` | admin | xuddi shunday (to'liq; `kitchen`, `truck`, `dineInOnly` berilmasa — o'zgarmaydi) | `Product` | xuddi shunday |
 | `DELETE /products/:id` | admin | | `204` (rasm fayli qoladi — galereyada boshqasi ham ishlatishi mumkin) | `not_found`, `in_use` (`orders` — biror buyurtmada bor, bekor qilingani ham) |
 | `POST /products/:id/move` | admin | `{ direction: -1 \| 1 }` — o'z kategoriyasi ichida | `204` | `not_found` |
-| `GET /images` | admin | | `ImageFile[]` — `IMAGES_DIR` (`uploads`) dagi `products` va `categories` papkalaridagi rasmlar (qo'lda tashlanganlari ham), eng yangisi birinchi | |
-| `POST /images` | admin | `multipart/form-data`: `file` (bitta rasm), `folder: 'products' \| 'categories'` | `201 ImageFile` — nom tozalanadi (`Cola Zero (1).PNG` → `cola-zero-1.png`), band bo'lsa `-2`, `-3`; kengaytma faylning haqiqiy turidan | `invalid_image`, `invalid_input` (`folder`) |
-| `DELETE /images/:folder/:name` | admin | `folder: products \| categories`, `name` — fayl nomi (URL-kodlangan) | `204` — fayl papkadan o'chadi | `not_found` (papka / fayl yo'q, nomda `/` yoki `..`, rasm emas), `image_in_use` (taom, kategoriya — faol bo'lmagani ham — yoki kiosk ekranida; `detail`: `products: 2, categories: 1, kiosk`) |
+| `GET /images` | admin | | `ImageFile[]` — `IMAGES_DIR` (`uploads`) dagi `products`, `categories` va `ads` (kiosk reklamasi) papkalaridagi rasmlar (qo'lda tashlanganlari ham), eng yangisi birinchi | |
+| `POST /images` | admin | `multipart/form-data`: `file` (bitta rasm), `folder: 'products' \| 'categories' \| 'ads'` | `201 ImageFile` — nom tozalanadi (`Cola Zero (1).PNG` → `cola-zero-1.png`), band bo'lsa `-2`, `-3`; kengaytma faylning haqiqiy turidan | `invalid_image`, `invalid_input` (`folder`) |
+| `DELETE /images/:folder/:name` | admin | `folder: products \| categories \| ads`, `name` — fayl nomi (URL-kodlangan) | `204` — fayl papkadan o'chadi | `not_found` (papka / fayl yo'q, nomda `/` yoki `..`, rasm emas), `image_in_use` (taom, kategoriya — faol bo'lmagani ham —, kiosk ekranida yoki kiosk reklamasida; `detail`: `products: 2, categories: 1, kiosk, kiosk_ads`) |
 | `GET /kiosk/images` | ochiq | | `{ images: string[] }` — kiosk bosh ekranidagi 3 ta rasm: o'rtadagi katta, tepadagi, pastdagi; admin tanlamagan bo'lsa — standart 3 ta (`uploads/products` dagi) | |
 | `PUT /kiosk/images` | admin | `{ images: string[] }` — aniq 3 ta, har biri `/images/products/<fayl>`, `/images/categories/<fayl>` yoki `''` (doirada ikonka) | `{ images }` (`settings`: `kiosk_images`) | `invalid_input` |
+| `GET /kiosk/ads` | ochiq | | `KioskAds` — kiosk menyusi tepasidagi reklama; saqlanmagan / buzilgan — `{ slides: [], intervalSec: 5 }` (rasm yo'q — kiosk o'zining "Ilovani yuklab oling" QR bannerini ko'rsatadi) | |
+| `PUT /kiosk/ads` | admin | `KioskAds`: `slides` — ko'pi bilan 10 ta, `image` — `/images/ads/<fayl>` (yoki `products` / `categories`), `fit`, `position`; `intervalSec` — butun, 2–60 | `KioskAds` (faqat ma'lum maydonlar; `settings`: `kiosk_ads`) | `invalid_input` |
 
-`ImageFile`: `{ path: string, folder: 'products' | 'categories', name: string, size: number, modifiedAt: string }` —
+`ImageFile`: `{ path: string, folder: 'products' | 'categories' | 'ads', name: string, size: number, modifiedAt: string }` —
 `path` (`/images/products/cola.png`) taom / kategoriyaning `image` iga yoziladi.
+
+`KioskAds`: `{ slides: { image: string, fit: 'cover' | 'contain' | 'fill', position: 'top' | 'center' | 'bottom' }[], intervalSec: number }` —
+rasmlar ro'yxatdagi tartibda, bittadan ko'p bo'lsa `intervalSec` soniyada almashadi. `fit`: `cover` — bannerni to'ldiradi
+(ortig'i kesiladi, `position` — qaysi qismi ko'rinadi), `contain` — rasm butun ko'rinadi (bo'sh joyda o'sha rasm xira),
+`fill` — bannerga cho'ziladi. Tavsiya etilgan o'lcham — 1080×420 (tik kiosk ekrani).
 
 `LocalizedText` da uchala kalit majburiy (≤ 200 belgi), `uz` bo'sh bo'lmasin. Retseptda bir mahsulot ikki qatorda
 bo'lsa — qo'shiladi. Taom narxi barcha filiallarda bir xil; `unavailableBranchIds` — taom vaqtincha sotilmaydigan

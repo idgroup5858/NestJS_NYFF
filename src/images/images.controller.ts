@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Public, Roles } from '../auth/decorators';
-import { KioskImagesDto, UploadImageDto } from './images.dto';
+import { KioskAdsDto, KioskImagesDto, UploadImageDto } from './images.dto';
 import { ImagesService, type UploadedImage } from './images.service';
 
 /**
@@ -47,5 +47,26 @@ export class KioskImagesController {
   @Put()
   async set(@Body() dto: KioskImagesDto) {
     return { images: await this.images.setKioskImages(dto.images) };
+  }
+}
+
+/**
+ * Kiosk menyusi tepasidagi reklama: kiosk o'qiydi (kodsiz — reklama, maxfiy emas), admin almashtiradi.
+ * Rasm yo'q — kiosk o'zining standart "Ilovani yuklab oling" bannerini ko'rsatadi.
+ */
+@Controller('kiosk/ads')
+export class KioskAdsController {
+  constructor(private readonly images: ImagesService) {}
+
+  @Public()
+  @Get()
+  get() {
+    return this.images.kioskAds();
+  }
+
+  @Roles('admin')
+  @Put()
+  set(@Body() dto: KioskAdsDto) {
+    return this.images.setKioskAds(dto);
   }
 }
