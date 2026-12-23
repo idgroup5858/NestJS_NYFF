@@ -193,10 +193,13 @@ describe('HR boti — hamma filial uchun bitta', () => {
     await http()
       .patch('/api/telegram/hr/settings')
       .set(auth)
-      .send({ language: 'ru', eventMode: 'first' })
+      .send({ language: 'ru', eventMode: 'daily' })
       .expect(200);
     const second = await sync(C, { revision: first.revision });
-    expect(second.config).toMatchObject({ language: 'ru', eventMode: 'first' });
+    expect(second.config).toMatchObject({ language: 'ru', eventMode: 'daily' });
+    await http().patch('/api/telegram/hr/settings').set(auth).send({ eventMode: 'check' }).expect(200);
+    expect((await sync(C)).config).toMatchObject({ language: 'ru', eventMode: 'check' });
+    await http().patch('/api/telegram/hr/settings').set(auth).send({ eventMode: 'first' }).expect(400);
     await http().patch('/api/telegram/hr/settings').set(auth).send({ language: 'en' }).expect(400);
     await say(BOSS, `/start ${code((await status()).link)}`);
     expect((await sync(C, { revision: second.revision })).config).toMatchObject({ managers: [BOSS] });

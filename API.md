@@ -1915,7 +1915,7 @@ interface HrBotStatus {
   bot: { id: number; username: string; name: string } | null
   running: boolean
   language: 'uz' | 'ru'
-  eventMode: 'all' | 'first'     // hamma o'tish / xodim uchun kuniga faqat birinchisi
+  eventMode: 'all' | 'check' | 'daily'   // hammasi / faqat Kirish va Chiqish / kunning birinchi Kirishi va birinchi Chiqishi
   link: string | null            // rahbar havolasi — hamma filial
   branches: { id: ID; name: string; link: string | null; hrSeenAt: string | null; botSeenAt: string | null }[]
   managers: { id: number; chatId: string; username: string | null; name: string; branchId: ID | null; linkedAt: string }[]

@@ -2,8 +2,11 @@
 export const HR_BOT_LANGUAGES = ['uz', 'ru'] as const;
 export type HrBotLanguage = (typeof HR_BOT_LANGUAGES)[number];
 
-/** Kelib-ketish xabarlari: `all` — har bir hodisa, `first` — xodim uchun kuniga faqat birinchisi. */
-export const HR_EVENT_MODES = ['all', 'first'] as const;
+/**
+ * Kelib-ketish xabarlari (filial HR dasturidagi bilan bir xil): `all` — har bir hodisa, `check` — faqat Kirish va
+ * Chiqish (tushlik va qo'shimcha ishsiz), `daily` — xodimning shu kundagi birinchi Kirishi va birinchi Chiqishi.
+ */
+export const HR_EVENT_MODES = ['all', 'check', 'daily'] as const;
 export type HrEventMode = (typeof HR_EVENT_MODES)[number];
 
 /**

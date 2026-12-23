@@ -18,7 +18,13 @@ import {
 import { TelegramApi, type TgMessage, type TgUpdate } from '../telegram/telegram.api';
 import type { HrBotSyncDto } from './hr-bot.dto';
 import { HrBotManager, HrBotRequest } from './hr-bot.entities';
-import { hrBotText, type HrBotLanguage, type HrBotTextKey, type HrEventMode } from './hr-bot.texts';
+import {
+  HR_EVENT_MODES,
+  hrBotText,
+  type HrBotLanguage,
+  type HrBotTextKey,
+  type HrEventMode,
+} from './hr-bot.texts';
 
 const KEYS = BOT_KEYS.hr;
 const LANGUAGE_KEY = 'telegram_hr_language';
@@ -521,7 +527,7 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
     const value = (key: string) => rows.find((row) => row.key === key)?.value;
     return {
       language: value(LANGUAGE_KEY) === 'ru' ? 'ru' : 'uz',
-      eventMode: value(EVENT_MODE_KEY) === 'first' ? 'first' : 'all',
+      eventMode: HR_EVENT_MODES.find((mode) => mode === value(EVENT_MODE_KEY)) ?? 'all',
     };
   }
 
