@@ -71,7 +71,9 @@ export type ErrorCode =
   | 'faceid_checkout_required'
   | 'employee_no_taken'
   | 'invalid_employee_no'
-  | 'faceid_request_unavailable';
+  | 'faceid_request_unavailable'
+  // ── HR davomat ──
+  | 'invalid_period';
 
 const STATUS: Partial<Record<ErrorCode, HttpStatus>> = {
   unauthorized: HttpStatus.UNAUTHORIZED,
@@ -175,6 +177,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   employee_no_taken: 'Bu tabel raqami shu filialda boshqa xodimda',
   invalid_employee_no: "Tabel raqami — 1 dan 999 999 999 gacha butun son",
   faceid_request_unavailable: "Telegram bot ulanmagan yoki javob bermadi — ruxsat so'rab bo'lmaydi, adminga qo'ng'iroq qiling",
+  invalid_period: "Sana yoki vaqt oralig'i noto'g'ri",
 };
 
 /** Javob tanasi: `{ statusCode, code, message, detail? }`. `detail` — texnik izoh (qaysi taom, qaysi id). */

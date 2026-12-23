@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, Like } from 'typeorm';
 import { telegramChat, AiService } from '../ai/ai.service';
 import { waitingText } from '../ai/waiting';
+import { assertBotFree, BOT_KEYS, checkBotToken, pollUpdates, START, type BotInfo } from './bot-common';
 import { BOT_COMMANDS, COMMANDS_HELP, parseCommand } from './commands';
 import { AuthService, toAuthUser } from '../auth/auth.service';
 import type { AuthUser } from '../auth/auth.types';
@@ -25,33 +26,13 @@ import { type BotSlot, BOT_SLOTS, TelegramChat } from './telegram-chat.entity';
 import {
   splitMessage,
   TelegramApi,
-  TelegramApiError,
   type TgCallbackQuery,
   type TgMessage,
   type TgUpdate,
-  type TgUser,
   type TgVoice,
 } from './telegram.api';
 
-/** `settings` kalitlari (har bot uchun): bot tokeni, bot ma'lumoti (JSON) va har adminning start link kodi (prefiks). */
-const KEYS: Record<BotSlot, { token: string; bot: string; link: string }> = {
-  main: { token: 'telegram_bot_token', bot: 'telegram_bot', link: 'telegram_link:' },
-  stock: { token: 'telegram_stock_bot_token', bot: 'telegram_stock_bot', link: 'telegram_stock_link:' },
-};
-const OTHER: Record<BotSlot, BotSlot> = { main: 'stock', stock: 'main' };
 const BOT_TITLE: Record<BotSlot, string> = { main: 'Asosiy bot', stock: 'Ombor boti' };
-
-/** `/start`, `/start <kod>` (guruhda — `/start@bot`). */
-const START = /^\/start(?:@\w+)?(?:\s+(\S+))?$/;
-
-/** BotFather tokeni: `123456789:AA...`. URL'ga qo'yiladi — boshqa belgilar o'tkazilmaydi. */
-const TOKEN_PATTERN = /^\d{5,15}:[A-Za-z0-9_-]{30,50}$/;
-
-export interface BotInfo {
-  id: number;
-  username: string;
-  name: string;
-}
 
 export interface TelegramChatView {
   chatId: string;
@@ -107,12 +88,6 @@ const TEXT = {
 /** Ovozli savol chegarasi — uzunrog'iga javob yo'q (so'rov va vaqt tejaladi). */
 export const VOICE_MAX_SECONDS = 20;
 
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true });
-  });
-
 /**
  * Telegram botlar — ikkita, har biri o'z tokeni, start linklari va chatlari bilan. Admin tokenni kiritadi, server botni
  * long polling bilan tinglaydi (webhook ochiq HTTPS manzil talab qiladi — server lokal). Start link
@@ -151,7 +126,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   async onApplicationBootstrap(): Promise<void> {
     if (process.env.TELEGRAM === 'off') return;
     for (const slot of BOT_SLOTS) {
-      const token = await this.setting(KEYS[slot].token);
+      const token = await this.setting(BOT_KEYS[slot].token);
       if (!token) continue;
       // buyruqlar ro'yxati o'zgargan bo'lishi mumkin — har ishga tushishda yangilanadi (kutilmaydi)
       if (slot === 'main') void this.registerCommands(slot, token);
@@ -188,24 +163,14 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   }
 
   /**
-   * Token tekshiriladi (`getMe`) va saqlanadi, bot qayta ishga tushadi. Boshqa bot bo'lsa — eski chatlar o'chadi. Ikkinchi
-   * botga ulangan bot — `telegram_bot_taken` (bitta botni ikki joyda tinglab bo'lmaydi).
+   * Token tekshiriladi (`getMe`) va saqlanadi, bot qayta ishga tushadi. Boshqa bot bo'lsa — eski chatlar o'chadi. Boshqa
+   * vazifaga (ikkinchi bot, filiallar HR boti) ulangan bot — `telegram_bot_taken`.
    */
   async connect(token: string, user: AuthUser, slot: BotSlot = 'main'): Promise<TelegramStatus> {
-    const clean = token.trim();
-    if (!TOKEN_PATTERN.test(clean)) fail('telegram_token_invalid');
-    let me: TgUser;
-    try {
-      me = await this.api.call<TgUser>(clean, 'getMe');
-    } catch (error) {
-      if (error instanceof TelegramApiError && error.status >= 400 && error.status < 500) fail('telegram_token_invalid');
-      this.logger.warn(`getMe: ${(error as Error).message}`);
-      fail('telegram_unreachable');
-    }
-    const bot: BotInfo = { id: me.id, username: me.username ?? '', name: me.first_name };
-    if ((await this.bot(OTHER[slot]))?.id === bot.id) fail('telegram_bot_taken');
+    const { token: clean, bot } = await checkBotToken(this.api, token, this.logger);
+    await assertBotFree(this.dataSource.manager, slot, bot.id);
     const previous = await this.bot(slot);
-    const keys = KEYS[slot];
+    const keys = BOT_KEYS[slot];
     await this.dataSource.transaction(async (em) => {
       if (previous && previous.id !== bot.id) await this.forgetChats(em, slot);
       await em.upsert(Setting, [{ key: keys.token, value: clean }, { key: keys.bot, value: JSON.stringify(bot) }], ['key']);
@@ -220,7 +185,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   async disconnect(slot: BotSlot = 'main'): Promise<void> {
     await this.stopPolling(slot);
     await this.dataSource.transaction(async (em) => {
-      await em.delete(Setting, { key: In([KEYS[slot].token, KEYS[slot].bot]) });
+      await em.delete(Setting, { key: In([BOT_KEYS[slot].token, BOT_KEYS[slot].bot]) });
       await this.forgetChats(em, slot);
     });
   }
@@ -228,7 +193,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   /** Yangi start link — eskisi ishlamay qoladi, ulangan chatlar qoladi. */
   async regenerateLink(user: AuthUser, slot: BotSlot = 'main'): Promise<TelegramStatus> {
     if (!(await this.bot(slot))) fail('telegram_not_connected');
-    await this.dataSource.manager.upsert(Setting, { key: KEYS[slot].link + user.id, value: newSecret(16) }, ['key']);
+    await this.dataSource.manager.upsert(Setting, { key: BOT_KEYS[slot].link + user.id, value: newSecret(16) }, ['key']);
     return this.status(user, slot);
   }
 
@@ -236,7 +201,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   async unlink(chatId: string, slot: BotSlot = 'main'): Promise<void> {
     const result = await this.dataSource.manager.delete(TelegramChat, { bot: slot, chatId });
     if (!result.affected) fail('not_found', `telegram chat ${chatId}`);
-    const token = await this.setting(KEYS[slot].token);
+    const token = await this.setting(BOT_KEYS[slot].token);
     if (token) await this.send(token, chatId, TEXT.unlinked);
   }
 
@@ -425,12 +390,12 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
 
   /** Kirim va "kam qoldi" — ombor botiga; u ulanmagan bo'lsa (token yo'q) — asosiy botga, avvalgidek. */
   private async stockTargets(): Promise<{ token: string; chatIds: string[] } | null> {
-    return this.adminTargets((await this.setting(KEYS.stock.token)) ? 'stock' : 'main');
+    return this.adminTargets((await this.setting(BOT_KEYS.stock.token)) ? 'stock' : 'main');
   }
 
   /** Bot tokeni va unga ulangan chatlar — xodimi faol admin bo'lganlari; bot yoki shunday chat yo'q — `null`. */
   private async adminTargets(slot: BotSlot = 'main'): Promise<{ token: string; chatIds: string[] } | null> {
-    const token = await this.setting(KEYS[slot].token);
+    const token = await this.setting(BOT_KEYS[slot].token);
     if (!token) return null;
     const em = this.dataSource.manager;
     const chats = await em.find(TelegramChat, { where: { bot: slot }, order: { linkedAt: 'ASC' } });
@@ -596,7 +561,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
       return this.send(token, chatId, user ? already(fullName(user)) : TEXT.denied);
     }
     const em = this.dataSource.manager;
-    const prefix = KEYS[slot].link;
+    const prefix = BOT_KEYS[slot].link;
     const owner = await em.findOne(Setting, { where: { key: Like(`${prefix}%`), value: code } });
     const user = owner && (await em.findOneBy(User, { id: owner.key.slice(prefix.length) }));
     if (!user || !user.active || user.role !== 'admin') return this.send(token, chatId, TEXT.badLink);
@@ -674,41 +639,15 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   }
 
   private async poll(slot: BotSlot, token: string, signal: AbortSignal): Promise<void> {
-    const title = BOT_TITLE[slot];
-    // avval webhook o'rnatilgan bo'lsa getUpdates 409 beradi
-    await this.api.call(token, 'deleteWebhook', {}, signal).catch(() => {});
-    this.logger.log(`${title} ishga tushdi (long polling)`);
-    let offset = 0;
-    let failures = 0;
-    while (!signal.aborted) {
-      try {
-        const updates = await this.api.call<TgUpdate[]>(
-          token,
-          'getUpdates',
-          { offset, timeout: 30, allowed_updates: ['message', 'callback_query'] },
-          signal,
-        );
-        failures = 0;
-        for (const update of updates) {
-          offset = update.update_id + 1;
-          this.enqueue(slot, token, update);
-        }
-      } catch (error) {
-        if (signal.aborted) break;
-        if (error instanceof TelegramApiError && error.status === 401) {
-          this.logger.error(`${title}: tokeni yaroqsiz (o'chirilgan yoki almashtirilgan) — bot to'xtadi`);
-          break;
-        }
-        failures++;
-        const conflict = error instanceof TelegramApiError && error.status === 409;
-        this.logger.warn(
-          conflict
-            ? `${title} boshqa joyda ham ishga tushirilgan (409) — kutilmoqda`
-            : `${title} getUpdates: ${(error as Error).message}`,
-        );
-        await sleep(Math.min(failures * 5, 60) * 1000, signal);
-      }
-    }
+    await pollUpdates({
+      api: this.api,
+      token,
+      title: BOT_TITLE[slot],
+      allowedUpdates: ['message', 'callback_query'],
+      logger: this.logger,
+      signal,
+      onUpdate: (update) => this.enqueue(slot, token, update),
+    });
   }
 
   private enqueue(slot: BotSlot, token: string, update: TgUpdate): void {
@@ -731,13 +670,13 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   }
 
   private async bot(slot: BotSlot): Promise<BotInfo | null> {
-    const value = await this.setting(KEYS[slot].bot);
+    const value = await this.setting(BOT_KEYS[slot].bot);
     return value ? (JSON.parse(value) as BotInfo) : null;
   }
 
   /** Adminning start link kodi — birinchi so'ralganda yaratiladi (muddatsiz; bir vaqtdagi ikki so'rov — bitta kod). */
   private async linkCode(userId: string, slot: BotSlot): Promise<string> {
-    const key = KEYS[slot].link + userId;
+    const key = BOT_KEYS[slot].link + userId;
     const existing = await this.setting(key);
     if (existing) return existing;
     await this.dataSource.manager
@@ -752,6 +691,6 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
 
   private async forgetChats(em: EntityManager, slot: BotSlot): Promise<void> {
     await em.delete(TelegramChat, { bot: slot });
-    await em.delete(Setting, { key: Like(`${KEYS[slot].link}%`) });
+    await em.delete(Setting, { key: Like(`${BOT_KEYS[slot].link}%`) });
   }
 }

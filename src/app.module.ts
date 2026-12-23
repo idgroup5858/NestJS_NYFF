@@ -28,6 +28,8 @@ import { SetupModule } from './setup/setup.module';
 import { ShiftsModule } from './shifts/shifts.module';
 import { SyncModule } from './sync/sync.module';
 import { TelegramModule } from './telegram/telegram.module';
+import { HrModule } from './hr/hr.module';
+import { HrBotModule } from './hr-bot/hr-bot.module';
 import { ScreensModule } from './screens/screens.module';
 import { UsersModule } from './users/users.module';
 import { WarehouseModule } from './warehouse/warehouse.module';
@@ -127,6 +129,9 @@ const jobs = process.env.JOBS === 'off' ? [] : [ScheduleModule.forRoot()];
     ScreensModule,
     FaceIdModule,
     FaceIdRequestsModule,
+    HrBotModule,
+    // Xodimlar davomati va oyligi (admin "HR davomat") — ma'lumot filial HR dasturlaridan
+    HrModule,
     // Milliy Ecom (NBU) API sinovi — /shorva/nbu/test sahifasi uchun, mustaqil (baza va /api/callback ga tegmaydi)
     NbuTestModule,
     // tartib muhim: rasmlar → xodimlar tizimi → ildizdagi sahifa (u qolgan hamma yo'lni oladi)

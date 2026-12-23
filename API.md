@@ -24,6 +24,7 @@ TV, kiosk, ombor, admin; [9-bo'lim](#9-web-ilovani-ulash)).
 13. [AI yordamchi va Telegram bot](#13-ai-yordamchi-va-telegram-bot)
 14. [Offline kassa (internet yo'q paytda)](#14-offline-kassa-internet-yoq-paytda)
 15. [FaceID (filial HR tizimi)](#15-faceid-filial-hr-tizimi)
+16. [HR davomat](#16-hr-davomat)
 
 ---
 
@@ -197,6 +198,7 @@ error" }`). `code` bo'lmasa — umumiy "Xatolik yuz berdi" ko'rsating.
 | `faceid_checkin_required` | 409 | ✔ | Terminalda «Kirish» ni bosib, yuzingizni ko'rsating | FaceID filiali ([15](#15-faceid-filial-hr-tizimi)): `POST /auth/login` (yangi smena — «Kirish» 10 daqiqa ichida; ochiq smena — oxirgi o'tishi shu filialda «Kirish», 16 soat ichida), `POST /auth/unlock`, `POST /shifts/current` (yangi smena). PIN to'g'ri bo'lgandan keyin |
 | `faceid_checkout_required` | 409 | ✔ | Terminalda «Chiqish» ni bosib, yuzingizni ko'rsating | FaceID filiali: `POST /shifts/current/close` — oxirgi o'tishi shu filialda «Chiqish», 10 daqiqa ichida |
 | `employee_no_taken` | 409 | ✔ | Bu tabel raqami shu filialda boshqa xodimda | `POST /users`, `PATCH /users/:id` — `employeeNos` dagi raqam shu filialda boshqa kassirda (`detail`: o'sha kassir "Ism Familiya") |
+| `invalid_period` | 400 | | Sana yoki vaqt oralig'i noto'g'ri | HR davomat ([16](#16-hr-davomat)): mavjud bo'lmagan sana, boshlanishi tugashidan keyin, oraliq 400 kundan uzun, rejada kelish = ketish yoki ish kuni yo'q |
 | `invalid_employee_no` | 400 | ✔ | Tabel raqami — 1 dan 999 999 999 gacha butun son | `employeeNos` qiymati butun son emas / chegaradan tashqari (`detail`: filial id) |
 | `faceid_request_unavailable` | 503 | ✔ | Telegram bot ulanmagan yoki javob bermadi — ruxsat so'rab bo'lmaydi, adminga qo'ng'iroq qiling | `POST /auth/faceid-request`, `POST /shifts/current/faceid-request`: bot yo'q / faol admin chati yo'q / hech biriga yetmadi |
 
@@ -969,7 +971,7 @@ joyda: DTO xatosi — `invalid_input`, tokensiz — `unauthorized`, rol mos emas
 | `PUT /branches/:id/stock-from-central` | admin | `{ enabled: boolean }` — filial sotuvi (kassa, kiosk, mobil, offline sync) retsept bo'yicha filial omboridan emas, **markaziy ombordan** ayriladi (markazga juda yaqin filial). **Yoqilganda** (o'chiq → yoqiq) shu so'rovda filial ombori markazga qo'shiladi: **minus** qoldiqlar 0 ga — "Tuzatish №N" (`StockAdjustment`, harakat `adjust`; markazga tegmaydi), **plus** qoldiqlar markaziy omborga — "Ko'chirish №N" (`Transfer` filial → markaz, `note` — "‹filial›: sotuv markaziy ombordan", qatorlar ombor birligida, qadoqlida donada — kasr bo'lishi mumkin); 0 dagilar, chegara / norma o'zgarmaydi, faolsiz mahsulot ham, "kam qoldi" xabari ketmaydi. Allaqachon yoqiq bo'lsa yoki **o'chirilganda** — qoldiqqa tegilmaydi (o'chirilgach filial 0 dan boshlaydi). Shu paytdagi sotuv kutadi va markazdan ayriladi. Bekor qilingan buyurtma qaysi ombordan ayrilgan bo'lsa, o'shanga qaytadi. Ko'chirish / kirim cheklanmaydi. Hujjatlar muallifi — so'rov yuborgan admin | `Branch` | `not_found`, `invalid_input` |
 | `GET /branches/:id/hr-key` | admin | | `{ key }` — filial HR tizimi ("NYFF HR") kaliti `br_….<maxfiy qism>`; hali yo'q bo'lsa yaratiladi (offline kalitdan alohida) ([15](#15-faceid-filial-hr-tizimi)) | `not_found` |
 | `POST /branches/:id/hr-key` | admin | | `200 { key }` — yangi kalit, eskisi bilan HR endi ulana olmaydi | `not_found` |
-| `DELETE /branches/:id` | admin | | `204` — ombori (qoldiq yozuvlari), offline va HR kalitlari, TV va kiosk kodlari, FaceID o'tishlari va so'rovlari ham; boshqa filiallarning zaxirasi bo'lsa — `null` ga, taomlarning `unavailableBranchIds` idan chiqariladi | `not_found`, `in_use` — buyurtma (`orders`, o'tkazilganlari ham), smena (`shifts`), chiqim (`expenses`), xodim (`users`), omborida kirim / ko'chirish / harakat (`purchases`, `transfers`, `movements`) bor — faolsizlantiring |
+| `DELETE /branches/:id` | admin | | `204` — ombori (qoldiq yozuvlari), offline va HR kalitlari, TV va kiosk kodlari, FaceID o'tishlari va so'rovlari ham; boshqa filiallarning zaxirasi bo'lsa — `null` ga, taomlarning `unavailableBranchIds` idan chiqariladi | `not_found`, `in_use` — HR davomatda xodimi bor ([16](#16-hr-davomat)), buyurtma (`orders`, o'tkazilganlari ham), smena (`shifts`), chiqim (`expenses`), xodim (`users`), omborida kirim / ko'chirish / harakat (`purchases`, `transfers`, `movements`) bor — faolsizlantiring |
 | `GET /branches/:id/offline-key` | admin | | `{ key }` — filial offline kassasi (Electron ilova) kaliti `br_….<maxfiy qism>`; hali yo'q bo'lsa yaratiladi (bazada, `settings`) ([14](#14-offline-kassa-internet-yoq-paytda)) | `not_found` |
 | `POST /branches/:id/offline-key` | admin | | `200 { key }` — yangi kalit, eskisi bilan kassa kompyuteri endi ulana olmaydi | `not_found` |
 | `GET /branches/:id/tv-code` | admin | | `{ code }` — filial TV kodi, 8 raqam (`"48217390"`); hali yo'q bo'lsa yaratiladi (bazada, `settings`) ([4.4](#44-tv-va-kiosk)) | `not_found` |
@@ -1581,6 +1583,8 @@ joyi):
 
 ## 13. AI yordamchi va Telegram bot
 
+> Kelib-ketish (FaceID) xabarlari boshqa botda — "HR boti", sozlash joyi shu sahifada (AI → Telegram): 15.5.
+
 Faqat **admin** (direktor) uchun (2026-10-29). Direktor savol yozadi ("Bugungi tushum qancha?", "Shu haftada dostavkadan
 qancha tushdi?", "Qaysi mahsulotlar kam qoldi?", "Hozir qaysi filiallar ishlayapti?") — server Gemini'ga (`@google/genai`,
 model — `GEMINI_MODEL`) yuboradi, model kerakli ma'lumotni **tool**'lar orqali so'raydi, server ularni bajaradi va natija
@@ -1848,7 +1852,8 @@ smena ochilmaydi / yopilmaydi).
 | `POST /hr/events` | `{ events: { employeeNo: string ≤32, occurredAt: ISO 8601, status: string ≤16, device?: string ≤200 }[] }` (≤ 200 ta) | `200 { saved, ignored }` | `unauthorized`, `invalid_input` (shakl) |
 
 - Saqlanadi faqat `status` — `checkIn` / `checkOut` (Tushlik, Qo'shimcha ish, tugmasiz — yo'q) va tabel raqami **shu
-  filialdagi faol kassirnikiga** mos kelgani (oshpaz, farrosh… — `ignored`). Rasm, ism, oylik yuborilmaydi.
+  filialdagi faol kassirnikiga** mos kelgani (oshpaz, farrosh… — `ignored`). Bu yo'lda rasm va ism yo'q; hamma xodimning ism-familiyasi va o'tishlari davomat uchun
+  alohida boradi — `POST /hr/sync` ([16](#16-hr-davomat)).
 - Takrori — bir xil kassir, filial va vaqt bo'yicha tashlanadi (HR javobni olmay qayta yuborsa ham). Kelajakdagi vaqt
   (terminal soati oldinda) — qabul qilingan vaqt bilan.
 - Internet yo'q paytda HR o'tishlarni navbatda ushlab turadi (24 soatgacha), keyin yuboradi.
@@ -1895,3 +1900,231 @@ Telegram'da hamma faol admin chatlariga tugmali xabar ketadi (13). "Ruxsat beris
 daqiqa** hamma FaceID tekshiruvlari o'tadi (kirish, smena ochish, topshirish); "Rad etish" — yo'q. Javob kutilayotgan
 so'rov bo'lsa — yangisi yuborilmaydi (o'sha qaytadi); 10 daqiqada javob bo'lmasa — `expired`. Bot ulanmagan / admin
 chati yo'q / Telegram javob bermadi — `faceid_request_unavailable` (adminga qo'ng'iroq).
+
+### 15.5 Umumiy HR boti (2026-12-22)
+
+Hamma filialning kelib-ketish xabarlari (surati va filial nomi bilan) bitta Telegram botda. Token admin panelda bir marta
+kiritiladi (AI → Telegram → "HR boti"); admin botidan alohida bot. Telegram bitta botni faqat bitta joyda tinglashga
+ruxsat beradi — tinglash markazda (`src/hr-bot`), xabarni esa filial Telegram'ga **o'zi** yuboradi: surat markazdan
+o'tmaydi, markaz ishlamay qolsa ham xabarlar boraveradi. Umumiy bot ulanmagan bo'lsa filial o'z eski boti bilan ishlaydi.
+
+Admin (`/api/telegram/hr`, rol `admin`):
+
+```ts
+interface HrBotStatus {
+  bot: { id: number; username: string; name: string } | null
+  running: boolean
+  language: 'uz' | 'ru'
+  eventMode: 'all' | 'first'     // hamma o'tish / xodim uchun kuniga faqat birinchisi
+  link: string | null            // rahbar havolasi — hamma filial
+  branches: { id: ID; name: string; link: string | null; hrSeenAt: string | null; botSeenAt: string | null }[]
+  managers: { id: number; chatId: string; username: string | null; name: string; branchId: ID | null; linkedAt: string }[]
+}
+```
+
+| Metod va yo'l | Javob | Xatolar |
+|---|---|---|
+| `GET /telegram/hr` | `HrBotStatus` (token qaytarilmaydi) | |
+| `PUT /telegram/hr/token { token }` · `DELETE` | `HrBotStatus` · `204` | `telegram_token_invalid`, `telegram_unreachable`, `telegram_bot_taken` (admin boti bilan bir xil) |
+| `PATCH /telegram/hr/settings { language?, eventMode? }` | `HrBotStatus` | |
+| `POST /telegram/hr/link { branchId? }` | `HrBotStatus` — yangi havola, eskisi ishlamaydi, ulangan rahbarlar qoladi | `telegram_not_connected`, `not_found` |
+| `DELETE /telegram/hr/managers/:id` | `204` | `not_found` |
+| `POST /telegram/hr/test` | `{ sent }` | `telegram_not_connected` |
+
+Filial (`X-Hr-Key`, har 5 soniyada): `POST /hr/bot/sync { done: number[], revision?: string }` →
+`{ revision, config?, requests }`. `config` — faqat o'zgarganda: `{ bot: { token, username } | null, language, eventMode,
+branchName, managers: chatId[] }`. `requests` — bajarilgach `done` da qaytariladi:
+
+- `{ id, kind: 'start' | 'stop', chatId, token, name }` — xodim o'z havolasida (`?start=S-<filial>-<kod>`) Start bosdi /
+  obunani bekor qildi yoki botni blokladi. Xodimlar obunasi filialda turadi;
+- `{ id, kind: 'notice', uid, managers, text }` — admin to'lov yoki ruxsat kiritdi ([16](#16-hr-davomat)): `text`
+  — tayyor matn (HTML) ikki tilda `{ uz, ru }`: filial o'zidagi bot tilidagisini shu xodimga, `managers` bo'lsa rahbarlarga ham
+  yuboradi. Umumiy bot bo'lmasa — filialning o'z boti bilan.
+
+Filial olib ketmagan so'rov 30 kundan keyin o'chadi. Bot o'chirilsa yoki almashsa — rahbarlar, havolalar va Start / Stop
+so'rovlari tozalanadi, to'lov va ruxsat xabarlari qoladi. Guruhda boshqa botga aytilgan buyruq (`/stop@boshqa_bot`)
+e'tiborsiz; guruh supergruppaga aylansa rahbar yangi raqami bilan qoladi. Filialda ishlab turgan botning tokenini umumiy
+qilib qo'yishdan oldin hamma filialda yangi "NYFF HR" bo'lsin (eskisi botni tinglashni to'xtatmaydi).
+
+## 16. HR davomat
+
+Hamma filial xodimlarining davomati va oyligi — admin panelda bitta joyda (2026-12-22, `src/hr`). Kim nimaning egasi:
+
+- **Filial ("NYFF HR")** — xodimning o'zi (tabel raqami, ism, familiya, holati), yuz rasmi, terminal, o'tishlar, Telegram
+  obunasi. Markazga faqat ism-familiya va o'tish vaqtlari keladi — **rasm yuborilmaydi**.
+- **Markaz (admin panel)** — oylik, qo'shimcha ish haqi, ish rejasi, jarima, ruxsat, to'lovlar. Filialga reja va ruxsatlar
+  qaytadi (davomatni o'z ekranida ko'rsatishi uchun), **oylik summasi qaytmaydi**.
+
+Ikki filialda ishlaydigan odam — ikkita alohida xodim; tabel raqami filiallarda bir xil bo'lishi mumkin. Hisob
+(`src/domain/hr-attendance.ts`) — filial HR dasturidagi hisoblagichning aynan nusxasi (qoidalari — `NestJS_HR_System_NYFF`
+`PLAN.md` 5-bo'lim); natija saqlanmaydi, har safar o'tishlardan qayta hisoblanadi. Sana va vaqt — doim Toshkent (UTC+5).
+
+### 16.1 Turlar
+
+```ts
+type HrShift = 'day' | 'night' | 'full'
+type HrPayType = 'monthly' | 'daily' | 'hourly'
+type HrOvertimeType = 'hourly' | 'bonus'
+type HrPenaltyKind = 'fixed' | 'percent'
+type HrLeaveType = 'days' | 'hours'
+type HrPaymentType = 'advance' | 'salary' | 'bonus' | 'debt'
+type HrPaymentMethod = 'cash' | 'card' | 'corporate'
+type HrEventStatus = 'checkIn' | 'checkOut' | 'breakOut' | 'breakIn' | 'overtimeIn' | 'overtimeOut'
+/** inactive — xodim qo'shilishidan oldingi / bo'shatilgandan keyingi kun; noPlan — rejasiz xodim kelmagan kun */
+type HrDayStatus = 'present' | 'late' | 'absent' | 'leave' | 'dayOff' | 'future' | 'noPlan' | 'inactive'
+
+interface HrBranchLink {
+  id: ID; name: string
+  hasKey: boolean            // HR kaliti yaratilganmi (Filiallar → HR kaliti)
+  hrSeenAt: string | null    // HR exe oxirgi murojaati (istalgan versiya)
+  syncedAt: string | null    // davomat ma'lumoti oxirgi kelgan vaqt; null + hrSeenAt bor = exe eski, yangilash kerak
+  importedAt: string | null  // exe'dagi oylik / to'lovlar ko'chirilgan vaqt; `null` — ko'chiradigan narsa bo'lmagan ham bo'lishi mumkin
+  staffCount: number         // faol xodimlar
+}
+interface HrStaff {
+  id: ID; branchId: ID; employeeNo: number
+  firstName: string; lastName: string; middleName: string | null
+  fullName: string           // "Familiya Ism Otasining ismi"
+  status: 'active' | 'dismissed'; dismissedAt: DateKey | null
+  addedAt: DateKey           // exe'ga qo'shilgan kun
+  salary: number             // rejaga qarab oylik / kunlik / soatlik stavka; rejasiz — qat'iy oylik; 0 — belgilanmagan
+  overtimeRate: number; overtimeType: HrOvertimeType
+  planId: ID | null; penaltyEnabled: boolean   // rejasiz — doim false
+}
+interface HrPlan {
+  id: ID; branchId: ID | null   // null — hamma filial uchun
+  name: string; shift: HrShift; payType: HrPayType
+  checkIn: string | null; checkOut: string | null   // null — filialdan ko'chgan eski reja (yangisida majburiy)
+  breakStart: string | null; breakEnd: string | null; overtimeIn: string | null; overtimeOut: string | null
+  checkPenalty: boolean; breakPenalty: boolean; overtimePenalty: boolean
+  workDays: number[]          // 1 — Dushanba … 7 — Yakshanba
+  staffCount: number          // faol xodimlar (faqat GET ro'yxatda aniq)
+}
+interface HrPenalty { id: ID; branchId: ID | null; payType: HrPayType; thresholdMinutes: number; amount: number; kind: HrPenaltyKind }
+interface HrLeave {
+  id: ID; staffId: ID; branchId: ID; staffName: string; employeeNo: number
+  type: HrLeaveType; dateFrom: DateKey | null; dateTo: DateKey | null   // days
+  date: DateKey | null; timeFrom: string | null; timeTo: string | null  // hours
+  comment: string | null; createdAt: string
+}
+interface HrPayment {
+  id: ID; staffId: ID; branchId: ID; staffName: string; employeeNo: number
+  type: HrPaymentType; amount: number; method: HrPaymentMethod; comment: string | null
+  date: DateKey; time: string; createdAt: string
+}
+interface HrSalary {
+  mode: 'calculated' | 'fixed'   // fixed — rejasiz xodim, qat'iy oylik
+  hourlyRate: number; earned: number; planAmount: number; normalAmount: number
+  penaltyAmount: number; overtimeAmount: number
+  total: number                  // earned − penaltyAmount + overtimeAmount
+}
+interface HrTotals {
+  workSeconds: number; normalSeconds: number; overtimeSeconds: number; penaltySeconds: number; planSeconds: number
+  overtimeCount: number; workDays: number; presentDays: number; absentDays: number
+}
+interface HrToday {
+  date: DateKey; total: number; present: number /* kech kelganlar ham */; late: number; absent: number; onLeave: number
+  items: { staffId: ID; branchId: ID; employeeNo: number; fullName: string; planName: string | null
+           status: HrDayStatus; firstIn: string | null; lastOut: string | null; lateSeconds: number }[]
+}
+interface HrMonthRow {
+  staff: HrStaff; planName: string | null; payType: HrPayType | null
+  days: Record<DateKey, HrDayStatus>
+  presentDays: number /* kechikkan kunlar ham */; lateDays: number; absentDays: number; workDays: number
+  workSeconds: number; overtimeSeconds: number; penaltySeconds: number
+  salary: HrSalary
+  paid: number       // shu oy avans + oylik
+  bonus: number      // shu oy (oylikdan ayrilmaydi, qo'shilmaydi)
+  debtTotal: number  // hamma vaqtdagi qarzlar
+  toPay: number      // salary.total − paid; manfiy — ortiqcha berilgan
+}
+interface HrMonth { month: string; days: DateKey[]; items: HrMonthRow[] }  // faol + shu oyda / keyin bo'shatilganlar; fullName bo'yicha
+interface HrSegment {
+  in: { time: string; status: HrEventStatus; label: string | null } | null
+  out: { time: string; status: HrEventStatus; label: string | null } | null
+  planIn: string | null; planOut: string | null
+  lateSeconds: number; earlySeconds: number; workSeconds: number; isOvertime: boolean; isLeave: boolean
+}
+interface HrDay {
+  date: DateKey; isWorkDay: boolean; status: HrDayStatus
+  leave: { id: ID; type: HrLeaveType; comment: string | null } | null
+  segments: HrSegment[]
+  events: { time: string; status: HrEventStatus; label: string | null }[]
+  firstIn: string | null; lastOut: string | null
+  workSeconds: number; penaltySeconds: number; overtimeSeconds: number
+}
+interface HrAttendance { staff: HrStaff; plan: HrPlan | null; days: HrDay[]; totals: HrTotals; salary: HrSalary }
+interface HrStaffMonth {
+  month: string; salary: HrSalary; paid: number; bonus: number; debt: number; debtTotal: number; toPay: number
+  payments: HrPayment[]   // shu oyniki, yangisi birinchi
+}
+interface HrEventRow { staffId: ID; branchId: ID; employeeNo: number; fullName: string; occurredAt: string; date: DateKey; time: string; status: HrEventStatus; label: string | null }
+```
+
+### 16.2 Admin (`/api/hr-admin`, rol `admin`)
+
+| So'rov | Javob |
+|---|---|
+| `GET /hr-admin/branches` | `HrBranchLink[]` (faol filiallar) |
+| `POST /hr-admin/branches/:id/reset` (204) | filialning HR davomatdagi hamma ma'lumoti o'chadi, HR dasturi uni boshidan yuboradi; admin panelda to'lov, ruxsat yoki filial rejasi kiritilgan bo'lsa — `in_use` |
+| `GET /hr-admin/today?branchId=&date=` | `HrToday` (`date` — standart bugun) |
+| `GET /hr-admin/month?month=&branchId=` | `HrMonth` (sahifalanmaydi; qidiruv va sahifalash — ekranda) |
+| `GET /hr-admin/staff?branchId=&status=` | `HrStaff[]` (`status` — standart `active`) |
+| `GET /hr-admin/staff/:id/attendance?from=&to=&includeLeave=` | `HrAttendance` (`includeLeave=true` — ruxsat kunlari oylikka qo'shilgan hisob) |
+| `GET /hr-admin/staff/:id/month?month=` | `HrStaffMonth` |
+| `PATCH /hr-admin/staff/:id` `{salary?, overtimeRate?, overtimeType?, planId?, penaltyEnabled?}` | `HrStaff` |
+| `GET /hr-admin/plans` · `POST` · `PATCH /:id` · `DELETE /:id` (204) | `HrPlan[]` / `HrPlan`; tana — `HrPlan` maydonlari (`id`, `staffCount` siz). Biriktirilgan reja o'chirilmaydi — `in_use` |
+| `GET /hr-admin/penalties` · `POST` · `PATCH /:id` · `DELETE /:id` (204) | `HrPenalty[]` / `HrPenalty`; `percent` > 100 — `invalid_amount` |
+| `GET /hr-admin/leaves?branchId=&staffId=&search=&page=&limit=` | `Page<HrLeave>` (yangisi birinchi) |
+| `POST /hr-admin/leaves` `{staffId}` yoki `{allStaff:true, branchId?}` + `{type, dateFrom, dateTo \| date, timeFrom, timeTo, comment?}` | `{created: number}` |
+| `PATCH /hr-admin/leaves/:id` · `DELETE /:id` (204) | `HrLeave` |
+| `GET /hr-admin/payments?month=&branchId=&staffId=` | `HrPayment[]` (yangisi birinchi) |
+| `POST /hr-admin/payments` `{staffId, type, amount, method, comment?, date?, time?}` | `HrPayment` |
+| `PATCH /hr-admin/payments/:id` · `DELETE /:id` (204) | `HrPayment` |
+| `GET /hr-admin/events?branchId=&staffId=&from=&to=&search=&page=&limit=` | `Page<HrEventRow>` (yangisi birinchi) |
+
+- Xatolar: `not_found`, `invalid_input`, `invalid_amount` (to'lov ≤ 0, foiz > 100), `name_required`, `in_use` (xodimga
+  biriktirilgan reja), `invalid_period`.
+- Reja va jarima `branchId: null` — hamma filialga. Xodimga faqat o'z filialining yoki umumiy rejasi biriktiriladi
+  (`not_found`). Rejasiz xodim — qat'iy oylik, jarimasiz.
+- To'lov kiritilsa yoki o'chirilsa — xodim va rahbarlarga, ruxsat berilsa / o'zgarsa / bekor qilinsa — xodimga Telegram xabari
+  (15.5); to'lov tahriri — xabarsiz.
+- Filialda butunlay o'chirilgan xodim bu yerda bo'shatilgan bo'lib qoladi (to'lov tarixi yo'qolmasin); hech narsasi
+  bo'lmasa — o'chadi. HR dasturi qayta o'rnatilsa — tabel raqami va ismi bir xil xodim oyligi bilan qayta bog'lanadi
+  (ism so'zlari tartibi, otasining ismi va terminal kesgani farq qilsa ham; o'chirilganiga 31 kundan oshgan bo'lsa — yangi
+  xodim).
+- Filial ko'rsatilmasa faqat faol filiallar; yopilgan filial xodimi oylik jadvalda faqat o'sha oyda o'tishi yoki to'lovi
+  bo'lsa ko'rinadi. Bo'shatilgandan keyingi va qo'shilganidan oldingi
+  oyda kelmagan xodimga qat'iy oylik hisoblanmaydi (to'lovi bo'lsa ko'rinadi).
+- Davomatda xodimi bor filial o'chirilmaydi (`in_use`).
+
+### 16.3 Filial → markaz (`X-Hr-Key`)
+
+`POST /hr/sync` (body ≤ 5 MB) — yangi o'tishda darhol, aks holda daqiqada bir:
+
+```ts
+// so'rov
+{ staffHash: string
+  staff?: { uid, employeeNo, firstName, lastName, middleName, status, dismissedAt, addedAt }[]  // to'liq ro'yxat, faqat o'zgarganda
+  events: { uid, occurredAt /* ISO */, status: HrEventStatus, label }[]                         // ≤ 500
+  seq: number           // oldingi javobdagi `seq` (hali yo'q — 0)
+  revision?: string }
+// javob
+{ needImport: boolean   // oylik ma'lumotlari hali ko'chirilmagan → POST /hr/import
+  needStaff: boolean    // ro'yxat boshqa → keyingi so'rovda to'liq yuborilsin
+  unknown: string[]     // markaz tanimagan uid'lar — ularning o'tishlari saqlanmadi
+  needEvents: boolean   // markazda oldingi o'tishlar yo'q → hammasi qayta yuborilsin
+  seq: number           // markaz o'tishlarni necha marta yozgan
+  revision: string
+  terms?: { plans, staff: { uid, planId, penaltyEnabled }[], leaves } }   // faqat o'zgarganda; oylik summasi yo'q
+```
+
+`uid` — filialdagi yozuvning doimiy belgisi (UUID). Bir xil xodim va vaqtdagi o'tish — bitta yozuv: qayta yuborish xavfsiz,
+holati aniqlashgan (tugmasiz) o'tish yangilanadi. `seq` markazdagidan katta kelsa — markaz bazasi zaxira nusxadan tiklangan
+yoki filial ma'lumoti tozalangan: `needEvents`.
+
+`POST /hr/import` (body ≤ 20 MB) — bir marta: `{ staff, plans: ({ ref } & reja)[], penalties, terms: { uid, salary, overtimeRate,
+overtimeType, planRef, penaltyEnabled }[], leaves: ({ uid } & ruxsat)[], payments: ({ uid, salarySnapshot, createdAt } &
+to'lov)[] }` → `{ imported }`; ikkinchi marta yoki ko'chiradigan narsa bo'lmasa —
+`imported: false`, hech narsa o'zgarmaydi. Admin panelda oyligi yoki rejasi allaqachon belgilangan xodimniki saqlanadi. Ko'chirilgan reja va jarimalar shu
+filialga biriktiriladi.

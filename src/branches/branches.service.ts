@@ -84,7 +84,7 @@ export class BranchesService {
 
   /**
    * Filialni o'chirish — faqat hech qayerda ishlatilmagan bo'lsa: buyurtma (o'tkazilganlari ham), smena, chiqim,
-   * xodim, omborida kirim / ko'chirish / harakat yo'q. Aks holda `in_use` — faolsizlantirish kerak. Ombori (qoldig'i
+   * xodim (HR davomatdagisi ham), omborida kirim / ko'chirish / harakat yo'q. Aks holda `in_use` — faolsizlantirish kerak. Ombori (qoldig'i
    * 0) u bilan birga o'chadi; boshqa filiallarning zaxirasi bo'lsa — zaxirasiz qoladi; taomlarning "sotilmaydi"
    * ro'yxatidan chiqariladi.
    */
@@ -97,6 +97,7 @@ export class BranchesService {
         expenses: `SELECT 1 FROM expenses WHERE "branchId" = $1 LIMIT 1`,
         // xodim filiallari — jsonb ro'yxat (FK yo'q), shuning uchun shu yerda tekshiriladi
         users: `SELECT 1 FROM users WHERE "branchIds" ? $1 LIMIT 1`,
+        hr: `SELECT 1 FROM hr_staff WHERE "branchId" = $1 LIMIT 1`,
         purchases: `SELECT 1 FROM purchases p JOIN warehouses w ON w.id = p."warehouseId" WHERE w."branchId" = $1 LIMIT 1`,
         transfers: `SELECT 1 FROM transfers t JOIN warehouses w ON w.id IN (t."fromWarehouseId", t."toWarehouseId")
                     WHERE w."branchId" = $1 LIMIT 1`,
@@ -110,9 +111,10 @@ export class BranchesService {
       // qoldiq yozuvlari ombor bilan (FK CASCADE)
       await em.delete(Warehouse, { branchId: id });
       // offline kassa kaliti (`offline_key:<filial>`, sync/offline-keys.service), HR kaliti (`hr_key:`, faceid/hr-keys.service),
-      // TV va kiosk kodlari (`tv_code:`, `kiosk_code:`); FaceID o'tishlari va so'rovlari — FK bilan o'zi
+      // HR boti rahbar havolasi (`telegram_hr_link:`), TV va kiosk kodlari (`tv_code:`, `kiosk_code:`); FaceID o'tishlari va
+      // so'rovlari, HR boti rahbarlari — FK bilan o'zi
       await em.delete(Setting, {
-        key: In([`offline_key:${id}`, `hr_key:${id}`, ...SCREEN_KINDS.map((kind) => screenCodeSetting(kind, id))]),
+        key: In([`offline_key:${id}`, `hr_key:${id}`, `telegram_hr_link:${id}`, ...SCREEN_KINDS.map((kind) => screenCodeSetting(kind, id))]),
       });
       await em.delete(Branch, { id });
     });

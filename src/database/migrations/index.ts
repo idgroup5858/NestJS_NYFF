@@ -32,6 +32,8 @@ import { IngredientGroups1793940000000 } from './1793940000000-IngredientGroups'
 import { IngredientSortOrder1793950000000 } from './1793950000000-IngredientSortOrder';
 import { ProductionPackSize1793960000000 } from './1793960000000-ProductionPackSize';
 import { TelegramStockBot1793970000000 } from './1793970000000-TelegramStockBot';
+import { HrBot1797960000000 } from './1797960000000-HrBot';
+import { HrDavomat1797970000000 } from './1797970000000-HrDavomat';
 
 /** Barcha migratsiyalar tartib bilan. Yangisi `npm run migration:generate -- src/database/migrations/<Nom>` dan keyin shu yerga. */
 export const MIGRATIONS: Function[] = [
@@ -69,4 +71,6 @@ export const MIGRATIONS: Function[] = [
   IngredientSortOrder1793950000000,
   ProductionPackSize1793960000000,
   TelegramStockBot1793970000000,
+  HrBot1797960000000,
+  HrDavomat1797970000000,
 ];

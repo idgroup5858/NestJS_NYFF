@@ -10,10 +10,18 @@ import { appError } from './common/errors';
  */
 export const SYNC_BODY_LIMIT = '5mb';
 
+/** Filial HR'idan davomat (500 tagacha o'tish, to'liq xodimlar ro'yxati) va eski oylik ma'lumotlarini ko'chirish. */
+export const HR_IMPORT_BODY_LIMIT = '20mb';
+
+const isJson = (req: IncomingMessage) => /^application\/json\b/i.test(req.headers['content-type'] ?? '');
+
 /** JSON so'rov `/api/sync/…` ga — katta chegarali parser uchun (body-parser `type` funksiyasi). */
 export function isSyncJson(req: IncomingMessage): boolean {
-  return (req.url ?? '').startsWith('/api/sync/') && /^application\/json\b/i.test(req.headers['content-type'] ?? '');
+  const url = req.url ?? '';
+  return (url.startsWith('/api/sync/') || url === '/api/hr/sync') && isJson(req);
 }
+
+export const isHrImportJson = (req: IncomingMessage): boolean => req.url === '/api/hr/import' && isJson(req);
 
 /** Xato xabarlari: `items.0.qty: qty must be a number` ko'rinishida. */
 function flatten(errors: ValidationError[], parent = ''): string[] {
@@ -53,10 +61,11 @@ export function trustProxySetting(value = process.env.TRUST_PROXY): boolean | nu
 export function configureApp(app: INestApplication): void {
   (app.getHttpAdapter().getInstance() as { set(setting: string, value: unknown): void }).set('trust proxy', trustProxySetting());
   app.setGlobalPrefix('api');
-  // JSON parserlar: avval `/api/sync` (katta chegara) — u o'qigan so'rovni keyingisi qayta o'qimaydi; keyin qolgan hamma
+  // JSON parserlar: avval `/api/sync` va filial HR'i (katta chegara) — u o'qigan so'rovni keyingisi qayta o'qimaydi; keyin qolgan hamma
   // yo'l (standart 100 KB). Ikkalasi ham Nest'ning o'z JSON parseridan oldin turadi — u qayta qo'shilmaydi
   const server = app as NestExpressApplication;
   server.useBodyParser('json', { limit: SYNC_BODY_LIMIT, type: isSyncJson });
+  server.useBodyParser('json', { limit: HR_IMPORT_BODY_LIMIT, type: isHrImportJson });
   server.useBodyParser('json');
   const origins = (process.env.CORS_ORIGIN ?? '')
     .split(',')

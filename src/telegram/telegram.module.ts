@@ -12,6 +12,7 @@ import { TelegramService } from './telegram.service';
   imports: [AiModule, AuthModule, ShiftsModule, FaceIdModule, WarehouseModule],
   controllers: [TelegramController],
   providers: [TelegramApi, TelegramService],
-  exports: [TelegramService],
+  // TelegramApi — HR boti ham (testlarda bitta soxtasi almashtiriladi)
+  exports: [TelegramService, TelegramApi],
 })
 export class TelegramModule {}

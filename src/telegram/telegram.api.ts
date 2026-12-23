@@ -20,10 +20,12 @@ export interface TgVoice {
 export interface TgMessage {
   message_id: number;
   date: number;
-  chat: { id: number; type: 'private' | 'group' | 'supergroup' | 'channel' };
+  chat: { id: number; type: 'private' | 'group' | 'supergroup' | 'channel'; title?: string };
   from?: TgUser;
   text?: string;
   voice?: TgVoice;
+  /** guruh "superguruh" ga aylandi — chatning yangi raqami */
+  migrate_to_chat_id?: number;
 }
 
 export interface TgUpload {
@@ -43,10 +45,18 @@ export interface TgCallbackQuery {
   data?: string;
 }
 
+/** Botning chatdagi holati o'zgardi: shaxsiy chatda `kicked` — odam botni bloklagan. */
+export interface TgChatMemberUpdated {
+  chat: TgMessage['chat'];
+  new_chat_member: { status: string };
+}
+
 export interface TgUpdate {
   update_id: number;
   message?: TgMessage;
   callback_query?: TgCallbackQuery;
+  /** faqat `allowed_updates` da so'ralsa (HR boti) */
+  my_chat_member?: TgChatMemberUpdated;
 }
 
 /** Telegram javobidagi xato: `status` — `error_code` (401 — token yaroqsiz, 409 — boshqa getUpdates / webhook). */
