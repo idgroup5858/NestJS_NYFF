@@ -5,7 +5,17 @@ import { Setting } from '../src/database/setting.entity';
 import { addDays, toDate } from '../src/domain/hr-time';
 import { HrKeysService } from '../src/faceid/hr-keys.service';
 import { Branch } from '../src/branches/branch.entity';
-import { HrEvent, HrLeave, HrLink, HrPayment, HrPenalty, HrPlan, HrStaff } from '../src/hr/hr.entities';
+import {
+  HrEvent,
+  HrLeave,
+  HrLink,
+  HrPastTerms,
+  HrPayment,
+  HrPenalty,
+  HrPlan,
+  HrStaff,
+} from '../src/hr/hr.entities';
+import { HrService } from '../src/hr/hr.service';
 import { seedDemo } from './fixtures/demo';
 import { ADMIN_LOGIN, BRANCH_CHILONZOR as C, BRANCH_YUNUSOBOD as Y } from './fixtures/demo-data';
 import { createTestApp } from './test-app';
@@ -307,7 +317,16 @@ describe('HR davomat', () => {
     const plain = await admin('get', `staff/${ali}/attendance?from=2026-10-05&to=2026-10-07`);
     expect(plain.plan.name).toBe('Kunduzgi');
     expect(plain.days.map((day: { status: string }) => day.status)).toEqual(['late', 'present', 'leave']);
-    expect(plain.days[0].events[0]).toEqual({ time: '09:15:00', status: 'checkIn', label: 'Keldi' });
+    expect(plain.days[0].events[0]).toEqual({
+      occurredAt: '2026-10-05T04:15:00.000Z',
+      date: '2026-10-05',
+      time: '09:15:00',
+      status: 'checkIn',
+      label: 'Keldi',
+      manual: false,
+      ignored: false,
+    });
+    expect(plain.pastTerms).toEqual([]);
     expect(plain.totals.workSeconds).toBe(19.75 * 3600);
     const withLeave = await admin(
       'get',
@@ -467,6 +486,15 @@ describe('HR davomat', () => {
     expect((await admin('post', 'plans', 400, { ...PLAN, name: '  ' })).code).toBe('name_required');
     await admin('post', 'plans', 400, { ...PLAN, checkIn: '25:00' });
     expect((await admin('patch', `plans/${plan.id}`, 409, { branchId: Y })).code).toBe('in_use');
+    // boshqa filial xodimining avvalgi shartida bo'lsa ham
+    const { 2: vali } = await staffOf();
+    const common = await admin('post', 'plans', 201, PLAN);
+    await admin('patch', `staff/${vali}`, 200, { planId: common.id, from: null });
+    await admin('patch', `staff/${vali}`, 200, { planId: null, from: '2026-10-05' });
+    expect((await admin('patch', `plans/${common.id}`, 409, { branchId: Y })).code).toBe('in_use');
+    await admin('patch', `plans/${common.id}`, 200, { branchId: C });
+    await admin('patch', `staff/${vali}`, 200, { from: null });
+    await admin('delete', `plans/${common.id}`, 204);
     expect(
       await admin('patch', `plans/${plan.id}`, 200, { branchId: null, checkOut: '17:00' }),
     ).toMatchObject({
@@ -892,5 +920,295 @@ describe('HR davomat', () => {
     expect(await names('2026-11')).toEqual([2]);
     expect(await names('2026-12')).toEqual([]);
     expect((await admin('get', 'today?date=2026-10-05')).total).toBe(0);
+  });
+
+  // ───────────── 12 soatlik reja: kunlik pul, stavka tarixi, qo'lda tuzatish (2026-12-25) ─────────────
+
+  /** Har kim har xil vaqtda keladi: 12 soatga belgilangan pul, kechikish tekshirilmaydi, hamma kun. */
+  const FREE = {
+    ...PLAN,
+    name: '12 soatlik',
+    shift: 'full',
+    payType: 'daily',
+    checkOut: '21:00',
+    overtimeIn: null,
+    overtimeOut: null,
+    checkPenalty: false,
+    workDays: [1, 2, 3, 4, 5, 6, 7],
+  };
+  /** Ali va Vali — 12 soatlik rejada, stavkasi 150 000 va 180 000; Alining o'tishlari [events] */
+  const free = async (events: object[]) => {
+    await sync(C, { staff: STAFF, events });
+    const plan = await admin('post', 'plans', 201, FREE);
+    const { 1: ali, 2: vali } = await staffOf();
+    const terms = { planId: plan.id, from: null };
+    await admin('patch', `staff/${ali}`, 200, { ...terms, salary: 150_000 });
+    await admin('patch', `staff/${vali}`, 200, { ...terms, salary: 180_000 });
+    return { ali, vali, planId: plan.id as string };
+  };
+  const pays = async (id: string, from: string, to: string) =>
+    (await admin('get', `staff/${id}/attendance?from=${from}&to=${to}`)).days.map(
+      (day: { pay: number }) => day.pay,
+    );
+
+  it('bugun: ishlayotganlarning shu daqiqagacha puli; kecha — yakuniy; tungi smena kechagi kunda', async () => {
+    const { ali, vali } = await free([
+      event(ALI, '2026-10-05', '09:00:00', 'checkIn'),
+      event(ALI, '2026-10-05', '20:30:00', 'checkOut'),
+      event(VALI, '2026-10-05', '18:00:00', 'checkIn'),
+      event(ALI, '2026-10-06', '08:00:00', 'checkIn'),
+    ]);
+    const hr = app.get(HrService);
+    const now = toDate('2026-10-06', '09:00:00');
+
+    const today = await hr.today(C, undefined, now);
+    expect(today).toMatchObject({
+      date: '2026-10-06',
+      total: 2,
+      present: 1,
+      absent: 0,
+      working: 1,
+      problems: 0,
+      pay: 12_500,
+    });
+    expect(today.items).toMatchObject([
+      { staffId: ali, status: 'present', openSeconds: 3600, pay: 0, openPay: 12_500, hourlyRate: 12_500 },
+      { staffId: vali, status: 'notWorked', openSeconds: null, pay: 0, openPay: 0, salary: 180_000 },
+    ]);
+    expect(today.openBefore).toMatchObject([
+      { staffId: vali, date: '2026-10-05', firstIn: '18:00:00', openSeconds: 15 * 3600, openPay: 180_000 },
+    ]);
+
+    const yesterday = await hr.today(undefined, '2026-10-05', now);
+    expect(today.problemsBefore).toBe(0);
+    expect(yesterday).toMatchObject({ present: 2, working: 1, pay: 143_750 + 180_000, openBefore: [] });
+    // 12 soatdan ortig'i — pulsiz
+    expect(yesterday.items[1]).toMatchObject({ staffId: vali, unpaidSeconds: 3 * 3600 });
+    expect(yesterday.items[0]).toMatchObject({ pay: 143_750, workSeconds: 11.5 * 3600, lastOut: '20:30:00' });
+    expect(await hr.staffDay(ali, '2026-10-05', now)).toEqual(yesterday.items[0]);
+
+    // 16 soatdan keyin — «Chiqish» bosilmagan: pul yo'q, oylik jadvalda ham belgi
+    const later = toDate('2026-10-06', '10:00:01');
+    expect(await hr.today(C, undefined, later)).toMatchObject({ openBefore: [], problemsBefore: 1 });
+    expect(await hr.today(C, '2026-10-05', later)).toMatchObject({ working: 0, problems: 1, pay: 143_750 });
+    const month = await hr.month('2026-10', C, later);
+    expect(month.items.map((row) => row.problems)).toEqual([[], ['2026-10-05']]);
+    expect(month.items[1]).toMatchObject({ presentDays: 1, absentDays: 0, salary: { total: 0 } });
+    expect(month.items[1].days['2026-10-04']).toBe('notWorked');
+  });
+
+  it("stavka o'zgarishi: tanlangan kundan, hamma kunlarga yoki faqat hozirgisi", async () => {
+    const days = ['2026-10-05', '2026-10-06', '2026-10-07'];
+    const { ali, planId } = await free(
+      days.flatMap((date) => [
+        event(ALI, date, '09:00:00', 'checkIn'),
+        event(ALI, date, '21:00:00', 'checkOut'),
+      ]),
+    );
+    const aliPays = () => pays(ali, days[0], days[2]);
+    const history = async () =>
+      (await ds.manager.find(HrPastTerms, { where: { staffId: ali }, order: { to: 'ASC' } })).map(
+        ({ to, salary }) => [to, salary],
+      );
+    const set = (body: object, code = 200) => admin('patch', `staff/${ali}`, code, body);
+    expect(await aliPays()).toEqual([150_000, 150_000, 150_000]);
+
+    await set({ salary: 180_000, from: '2026-10-07' });
+    expect(await aliPays()).toEqual([150_000, 150_000, 180_000]);
+    const month = (await admin('get', `month?month=2026-10&branchId=${C}`)).items[0];
+    expect(month).toMatchObject({ presentDays: 3, workDays: 31, salary: { total: 480_000 } });
+    expect((await admin('get', `staff/${ali}/month?month=2026-10`)).salary.total).toBe(480_000);
+    const day = await admin('get', `today?date=2026-10-05&branchId=${C}`);
+    expect(day.items[0]).toMatchObject({ salary: 150_000, hourlyRate: 12_500, pay: 150_000 });
+
+    // sanasiz — hozirgi shartning o'zi tuzatiladi
+    await set({ salary: 200_000 });
+    expect(await aliPays()).toEqual([150_000, 150_000, 200_000]);
+    // o'rtaga qo'yilsa — undan keyingilari shu bilan almashadi
+    await set({ salary: 120_000, from: '2026-10-06' });
+    expect(await aliPays()).toEqual([150_000, 120_000, 120_000]);
+    expect(await history()).toEqual([['2026-10-05', 150_000]]);
+    // o'sha stavkaning o'zi, lekin keyinroq boshlangan ekan — oradagi kun eskisiga qaytadi
+    await set({ salary: 120_000, from: '2026-10-07' });
+    expect(await aliPays()).toEqual([150_000, 150_000, 120_000]);
+    expect(await history()).toEqual([['2026-10-06', 150_000]]);
+    await set({ salary: 120_000, from: '2026-10-07' });
+    expect(await history()).toEqual([['2026-10-06', 150_000]]);
+    // shu kundagi oldingi stavkaga qaytarildi — tarix ham kerak emas
+    await set({ salary: 150_000, from: '2026-10-06' });
+    expect(await history()).toEqual([]);
+
+    // reja ham shartning bir qismi: avvalgi rejani o'chirib bo'lmaydi
+    const other = await admin('post', 'plans', 201, { ...FREE, name: '15 soatlik', checkOut: '00:00' });
+    await set({ planId: other.id, from: '2026-10-07' });
+    expect(await aliPays()).toEqual([150_000, 150_000, 120_000]); // 12 soat ÷ 15
+    const view = await admin('get', `staff/${ali}/attendance?from=${days[0]}&to=${days[2]}`);
+    expect(view.pastTerms).toEqual([
+      {
+        to: '2026-10-06',
+        salary: 150_000,
+        overtimeRate: 0,
+        overtimeType: 'hourly',
+        planId,
+        planName: '12 soatlik',
+        payType: 'daily',
+        penaltyEnabled: false,
+      },
+    ]);
+    const { 2: vali } = await staffOf();
+    await admin('patch', `staff/${vali}`, 200, { planId: null, from: null });
+    expect((await admin('delete', `plans/${planId}`, 409)).code).toBe('in_use');
+
+    await set({ salary: 240_000, from: null });
+    expect(await aliPays()).toEqual([192_000, 192_000, 192_000]); // 15 soatlik reja — hamma kunga
+    expect(await history()).toEqual([]);
+    await admin('delete', `plans/${planId}`, 204);
+
+    // faqat reja o'zgardi — orada oshgan stavka oldingi kunlarga yozilib qolmaydi
+    const again = await admin('post', 'plans', 201, { ...FREE, name: '10 soatlik', checkOut: '19:00' });
+    await set({ salary: 300_000, from: '2026-10-07' });
+    await set({ planId: again.id, from: '2026-10-06' });
+    expect(await history()).toEqual([
+      ['2026-10-05', 240_000],
+      ['2026-10-06', 240_000],
+    ]);
+    expect(await aliPays()).toEqual([192_000, 240_000, 300_000]);
+    // o'zi o'sha stavka, lekin ertaroq kundan boshlangan ekan
+    await set({ salary: 300_000, from: '2026-10-06' });
+    expect(await aliPays()).toEqual([192_000, 300_000, 300_000]);
+    await set({ salary: 240_000, planId: other.id, from: null });
+
+    expect((await set({ salary: 1, from: '2099-01-01' }, 400)).code).toBe('invalid_period');
+    expect((await set({ salary: 1, from: '2026-02-30' }, 400)).code).toBe('invalid_period');
+    await set({ salary: 1, from: 'kecha' }, 400);
+    expect(await aliPays()).toEqual([192_000, 192_000, 192_000]);
+  });
+
+  it('ruxsat kuni kelgan odam: hamma ekranda bir xil — oldingi va keyingi kun ham', async () => {
+    const { ali, vali } = await free([
+      event(ALI, '2026-10-05', '18:00:00', 'checkIn'), // «Chiqish» bosilmagan
+      event(ALI, '2026-10-06', '07:30:00', 'checkIn'),
+      event(ALI, '2026-10-06', '09:30:00', 'checkOut'),
+      event(VALI, '2026-10-06', '18:00:00', 'checkIn'),
+      event(VALI, '2026-10-07', '02:00:00', 'checkOut'),
+    ]);
+    const leave = { type: 'days', dateFrom: '2026-10-06', dateTo: '2026-10-06' };
+    for (const staffId of [ali, vali]) await admin('post', 'leaves', 201, { ...leave, staffId });
+    const seen = async (id: string, date: string) => {
+      const day = async (from: string, to: string) =>
+        (await admin('get', `staff/${id}/attendance?from=${from}&to=${to}`)).days.find(
+          (item: { date: string }) => item.date === date,
+        );
+      const views = [
+        (await admin('get', `today?date=${date}&branchId=${C}`)).items.find(
+          (item: { staffId: string }) => item.staffId === id,
+        ),
+        await day(date, date),
+        await day('2026-10-01', '2026-10-31'),
+      ].map(({ status, problem, pay, workSeconds }) => ({ status, problem, pay, workSeconds }));
+      expect(views[1]).toEqual(views[0]);
+      expect(views[2]).toEqual(views[0]);
+      return views[0];
+    };
+    expect(await seen(ali, '2026-10-05')).toMatchObject({ problem: 'noOut', pay: 0 });
+    expect(await seen(ali, '2026-10-06')).toMatchObject({ status: 'leave', problem: null, pay: 0 });
+    expect(await seen(vali, '2026-10-07')).toMatchObject({ status: 'notWorked', problem: null, pay: 0 });
+    const month = (await admin('get', `month?month=2026-10&branchId=${C}`)).items;
+    expect(month.map((row: { problems: string[] }) => row.problems)).toEqual([['2026-10-05'], []]);
+    expect(month[1]).toMatchObject({ presentDays: 0, salary: { total: 0 } });
+  });
+
+  it('har kecha yarim tunda tanaffus: 12 soatlik chegara smena boshidan — kun ham, oy ham bir xil', async () => {
+    // 14:00–23:30 va 00:00–02:30 yoki 12:00–23:30 va 00:00–00:30: har biri roppa-rosa 12 soat
+    const dates = Array.from({ length: 26 }, (_, index) => addDays('2026-09-25', index));
+    const { ali } = await free(
+      dates.flatMap((date, index) => [
+        event(ALI, date, index % 2 ? '12:00:00' : '14:00:00', 'checkIn'),
+        event(ALI, date, '23:30:00', 'checkOut'),
+        event(ALI, addDays(date, 1), '00:00:00', 'checkIn'),
+        event(ALI, addDays(date, 1), index % 2 ? '00:30:00' : '02:30:00', 'checkOut'),
+      ]),
+    );
+    const total = async (month: string) =>
+      (await admin('get', `staff/${ali}/month?month=${month}`)).salary.total;
+    expect((await total('2026-09')) + (await total('2026-10'))).toBe(26 * 150_000);
+    const month = await pays(ali, '2026-10-01', '2026-10-31');
+    const hr = app.get(HrService);
+    for (const day of [2, 8, 9, 15, 20]) {
+      const date = `2026-10-${String(day).padStart(2, '0')}`;
+      expect((await hr.staffDay(ali, date)).pay).toBe(month[day - 1]);
+      expect((await hr.today(C, date)).items[0]).toMatchObject({ pay: month[day - 1], unpaidSeconds: 0 });
+    }
+  });
+
+  it("bosilmagan tugma: vaqti qo'lda yoziladi, adashgani hisobdan chiqariladi; filial qayta yuborsa ham saqlanadi", async () => {
+    const events = [
+      event(ALI, '2026-10-05', '09:00:00', 'checkIn'),
+      event(ALI, '2026-10-06', '21:00:00', 'checkOut'),
+    ];
+    const { ali, vali } = await free(events);
+    const path = `staff/${ali}/events`;
+    const at = (value: string) => `${path}/${encodeURIComponent(value)}`;
+    const day = async (date: string) => (await admin('get', `today?date=${date}&branchId=${C}`)).items[0];
+    expect(await day('2026-10-05')).toMatchObject({ problem: 'noOut', pay: 0 });
+    expect(await day('2026-10-06')).toMatchObject({ problem: 'noIn', pay: 0 });
+
+    const out = await admin('post', path, 201, { date: '2026-10-05', time: '20:00', status: 'checkOut' });
+    expect(out).toMatchObject({
+      staffId: ali,
+      occurredAt: '2026-10-05T15:00:00.000Z',
+      time: '20:00:00',
+      manual: true,
+      ignored: false,
+    });
+    expect(await day('2026-10-05')).toMatchObject({ problem: null, pay: 137_500 });
+    await admin('post', path, 201, { date: '2026-10-06', time: '09:00', status: 'checkIn' });
+    expect(await day('2026-10-06')).toMatchObject({ problem: null, pay: 150_000 });
+    expect(await pays(ali, '2026-10-05', '2026-10-06')).toEqual([137_500, 150_000]);
+
+    // xato yozilgani o'chiriladi, terminalniki — faqat hisobdan chiqariladi
+    await admin('delete', at(out.occurredAt), 204);
+    await admin('delete', at(out.occurredAt), 404);
+    expect((await admin('delete', at(events[0].occurredAt), 403)).code).toBe('forbidden');
+    expect(await admin('patch', at(events[0].occurredAt), 200, { ignored: true })).toMatchObject({
+      ignored: true,
+      manual: false,
+    });
+    expect(await day('2026-10-05')).toMatchObject({ status: 'notWorked', problem: null });
+    await sync(C, { events });
+    expect((await day('2026-10-05')).status).toBe('notWorked');
+    const journal = await admin('get', `events?staffId=${ali}`);
+    expect(
+      journal.items.map((row: { manual: boolean; ignored: boolean }) => [row.manual, row.ignored]),
+    ).toEqual([
+      [false, false],
+      [true, false],
+      [false, true],
+    ]);
+    await admin('patch', at(events[0].occurredAt), 200, { ignored: false });
+    expect((await day('2026-10-05')).problem).toBe('noOut');
+
+    // o'sha soniyada terminalniki bor — ustiga yozilmaydi
+    const same = await admin('post', path, 201, { date: '2026-10-05', time: '09:00', status: 'checkIn' });
+    expect(same.time).toBe('09:00:01');
+
+    expect(
+      (await admin('post', path, 400, { date: '2099-01-01', time: '09:00', status: 'checkIn' })).code,
+    ).toBe('invalid_period');
+    await admin('post', path, 400, { date: '2026-10-05', time: '25:00', status: 'checkIn' });
+    await admin('post', path, 400, { date: '2026-10-05', time: '09:00', status: 'xato' });
+    await admin('post', 'staff/yoq/events', 404, { date: '2026-10-05', time: '09:00', status: 'checkIn' });
+    await admin('patch', `staff/${vali}/events/${encodeURIComponent(events[0].occurredAt)}`, 404, {
+      ignored: true,
+    });
+    await admin('patch', `${path}/kecha`, 400, { ignored: true });
+    await http().post(`/api/hr-admin/staff/${ali}/events`).send({}).expect(401);
+    // tuzatilgan o'tishlari bor filialni tozalab bo'lmaydi — filialdan qayta kelmaydi
+    expect((await admin('post', `branches/${C}/reset`, 409)).code).toBe('in_use');
+    // hammasi qaytarilsa — mumkin
+    for (const row of (await admin('get', `events?staffId=${ali}`)).items)
+      if (row.manual) await admin('delete', at(row.occurredAt), 204);
+    await ds.manager.delete(HrPlan, { branchId: C });
+    await admin('post', `branches/${C}/reset`, 204);
   });
 });

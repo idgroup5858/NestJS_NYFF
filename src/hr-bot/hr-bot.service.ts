@@ -15,7 +15,13 @@ import {
   START,
   type BotInfo,
 } from '../telegram/bot-common';
-import { TelegramApi, type TgMessage, type TgUpdate } from '../telegram/telegram.api';
+import {
+  TelegramApi,
+  TelegramApiError,
+  type TgCallbackQuery,
+  type TgMessage,
+  type TgUpdate,
+} from '../telegram/telegram.api';
 import type { HrBotSyncDto } from './hr-bot.dto';
 import { HrBotManager, HrBotRequest } from './hr-bot.entities';
 import {
@@ -85,6 +91,23 @@ export interface HrBotNotice {
   text: Record<HrBotLanguage, string>;
 }
 
+/** Menyu xabari: matn (HTML) va ostidagi tugmalar. */
+export interface HrBotScreen {
+  text: string;
+  keyboard: { text: string; callback_data: string }[][];
+}
+
+/**
+ * Rahbar menyusi (`hr/hr-bot-menu.ts`). Ma'lumoti HR davomatda, u modul esa botga bog'liq — shuning uchun menyu ishga
+ * tushganda o'zi ulanadi (`useMenu`).
+ */
+export interface HrBotMenuSource {
+  /** `null` — bu chat rahbarniki emas */
+  open(chatId: string, language: HrBotLanguage, now: Date): Promise<HrBotScreen | null>;
+  /** Tugma bosildi: yangi ko'rinish yoki rad javobi (matn) */
+  press(chatId: string, data: string, language: HrBotLanguage, now: Date): Promise<HrBotScreen | string>;
+}
+
 export interface HrBotStatus {
   bot: BotInfo | null;
   running: boolean;
@@ -122,6 +145,8 @@ export interface HrBotStatus {
  *   so'rovlar. Kelib-ketish xabarini surati bilan Telegram'ga **o'zi** yuboradi — surat markazdan o'tmaydi, markaz
  *   ishlamay qolsa ham xabarlar boraveradi. To'lov va ruxsat (admin "HR davomat") matnini markaz tayyorlaydi
  *   (`notify`), uni ham filial yuboradi: xodimlar obunasi o'sha yerda.
+ *
+ * Rahbar shaxsiy chatda istalgan narsa yozsa — menyu (2026-12-25): kim ishda, qancha ishladi, puli (`HrBotMenuSource`).
  */
 @Injectable()
 export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -129,12 +154,17 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
   private polling: { abort: AbortController; done: Promise<void> } | null = null;
   /** filial → oxirgi `sync` vaqti (xotirada: server qayta ishga tushsa bir necha soniyada to'ladi) */
   private readonly seen = new Map<string, Date>();
+  private menu: HrBotMenuSource | null = null;
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly api: TelegramApi,
     private readonly faceId: FaceIdService,
   ) {}
+
+  useMenu(menu: HrBotMenuSource): void {
+    this.menu = menu;
+  }
 
   async onApplicationBootstrap(): Promise<void> {
     const token = await this.setting(KEYS.token);
@@ -188,6 +218,7 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
     const { token, bot } = await checkBotToken(this.api, raw, this.logger);
     await assertBotFree(this.dataSource.manager, 'hr', bot.id);
     const previous = await this.bot();
+    if (previous && previous.id !== bot.id) await this.clearManagerCommands();
     await this.dataSource.transaction(async (em) => {
       if (previous && previous.id !== bot.id) await this.forget(em);
       await em.upsert(
@@ -214,6 +245,7 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
    */
   async disconnect(): Promise<void> {
     await this.stopPolling();
+    await this.clearManagerCommands();
     await this.dataSource.transaction(async (em) => {
       await em.delete(Setting, { key: In([KEYS.token, KEYS.bot]) });
       await this.forget(em);
@@ -244,8 +276,11 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
     await em.delete(HrBotManager, { id });
     const token = await this.setting(KEYS.token);
     // boshqa filialga ham ulangan bo'lsa — butunlay uzilmadi, xabar chalg'itmasin
-    if (token && !(await em.existsBy(HrBotManager, { chatId: manager.chatId })))
+    if (token && !(await em.existsBy(HrBotManager, { chatId: manager.chatId }))) {
       await this.reply(token, manager.chatId, 'unlinked');
+      // guruh raqami manfiy — unda buyruqlar qo'yilmagan
+      if (!manager.chatId.startsWith('-')) await this.setCommands(token, manager.chatId, null);
+    }
   }
 
   /** Hamma ulangan rahbar chatlariga sinov xabari. */
@@ -324,9 +359,10 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
     if (member) {
       // odam botni bloklagan yoki guruhdan chiqarilgan — endi unga yozib bo'lmaydi
       if (['kicked', 'left'].includes(member.new_chat_member.status))
-        await this.unsubscribe(member.chat, now);
+        await this.unsubscribe(token, member.chat, now);
       return;
     }
+    if (update.callback_query) return this.pressButton(token, update.callback_query, now);
     const message = update.message;
     if (message?.migrate_to_chat_id) return this.moveChat(message.chat.id, message.migrate_to_chat_id);
     if (!message?.text || message.chat.type === 'channel') return;
@@ -336,14 +372,14 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
     if (addressee && addressee !== (await this.bot())?.username.toLowerCase()) return;
 
     if (STOP.test(text)) {
-      await this.unsubscribe(message.chat, now);
+      await this.unsubscribe(token, message.chat, now);
       await this.reply(token, chatId, 'stopped');
       return;
     }
     const start = START.exec(text);
     // guruhda begona suhbatga aralashilmaydi — faqat havola kodi bilan `/start`
     if (!start?.[1]) {
-      if (message.chat.type === 'private') await this.reply(token, chatId, 'help');
+      if (message.chat.type === 'private') await this.openMenu(token, chatId, now);
       return;
     }
     const manager = MANAGER_CODE.exec(start[1]);
@@ -363,15 +399,18 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
     if (!scope || (scope !== ALL_BRANCHES && !branch))
       return void (await this.reply(token, chatId, 'invalidLink'));
 
+    const { language } = await this.options();
+    const inPrivate = message.chat.type === 'private';
+    const menu = inPrivate ? hrBotText(language, 'menuHint') : '';
     const linked = await em.findBy(HrBotManager, [
       { chatId, branchId: IsNull() },
       ...(branch ? [{ chatId, branchId: branch.id }] : []),
     ]);
     if (linked.length) {
-      const { language } = await this.options();
       const everything = linked.some((m) => m.branchId === null);
       return void (await this.reply(token, chatId, 'already', {
         scope: everything ? hrBotText(language, 'allBranches') : branch!.name,
+        menu,
       }));
     }
     const { name, username } = describe(message);
@@ -381,8 +420,9 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
       await tx.insert(HrBotManager, { chatId, branchId: branch?.id ?? null, username, name, linkedAt: now });
     });
     await (branch
-      ? this.reply(token, chatId, 'managerBranch', { branch: branch.name })
-      : this.reply(token, chatId, 'managerAll'));
+      ? this.reply(token, chatId, 'managerBranch', { branch: branch.name, menu })
+      : this.reply(token, chatId, 'managerAll', { menu }));
+    if (inPrivate) await this.setCommands(token, chatId, language);
   }
 
   /** Guruh "superguruh" ga aylandi — Telegram unga yangi raqam berdi, eskisiga xabar endi bormaydi. */
@@ -424,10 +464,10 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
   }
 
   /** `/stop` yoki botni bloklash: rahbar ulanishlari o'chadi, xodim obunasini filiallar o'zida o'chiradi. */
-  private async unsubscribe(chat: TgMessage['chat'], now: Date): Promise<void> {
+  private async unsubscribe(token: string, chat: TgMessage['chat'], now: Date): Promise<void> {
     const em = this.dataSource.manager;
     const chatId = String(chat.id);
-    await em.delete(HrBotManager, { chatId });
+    const { affected } = await em.delete(HrBotManager, { chatId });
     if (chat.type !== 'private') return;
     const prefix = hrKeySetting('');
     const keys = await em.find(Setting, { where: { key: Like(`${prefix}%`) }, select: { key: true } });
@@ -441,6 +481,7 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
       '',
       now,
     );
+    if (affected) await this.setCommands(token, chatId, null);
   }
 
   /** So'rov filiallar navbatiga. Aynan shunday kutib turgani bo'lsa — o'rniga (tartib saqlanadi: oxirgi bosilgani oxirida). */
@@ -478,6 +519,100 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
     }
   }
 
+  // ───────────────────────── rahbar menyusi ─────────────────────────
+
+  /** Shaxsiy chatda oddiy xabar: rahbarga — menyu, boshqalarga — yordam matni. */
+  private async openMenu(token: string, chatId: string, now: Date): Promise<void> {
+    try {
+      const { language } = await this.options();
+      const screen = await this.menu?.open(chatId, language, now);
+      if (!screen) return void (await this.reply(token, chatId, 'help'));
+      await this.show(token, chatId, screen);
+      // menyudan oldin ulangan yoki bot tili o'zgargan rahbarda ham buyruqlar to'g'ri tursin
+      await this.setCommands(token, chatId, language);
+    } catch (error) {
+      this.logger.error(`menyu ${chatId}: ${(error as Error).message}`);
+      await this.reply(token, chatId, 'menuFailed');
+    }
+  }
+
+  /** Menyu tugmasi: o'sha xabarning o'zi yangilanadi. Telegram'ga javob har doim beriladi — tugma "kutib" qolmasin. */
+  private async pressButton(token: string, query: TgCallbackQuery, now: Date): Promise<void> {
+    let language: HrBotLanguage = 'uz';
+    let alert: string | null = null;
+    try {
+      ({ language } = await this.options());
+      // juda eski xabar berilmasligi mumkin; menyu faqat shaxsiy chatda — uning raqami odamniki bilan bir xil
+      const chat = query.message?.chat;
+      if (this.menu && (!chat || chat.type === 'private')) {
+        const chatId = String(chat?.id ?? query.from.id);
+        const result = await this.menu.press(chatId, query.data ?? '', language, now);
+        if (typeof result === 'string') alert = result;
+        else await this.show(token, chatId, result, query.message?.message_id);
+      }
+    } catch (error) {
+      this.logger.error(`menyu tugmasi ${query.from.id}: ${(error as Error).message}`);
+      alert = hrBotText(language, 'menuFailed');
+    }
+    await this.api
+      .call(token, 'answerCallbackQuery', {
+        callback_query_id: query.id,
+        ...(alert && { text: alert, show_alert: true }),
+      })
+      .catch((error: Error) => this.logger.warn(`answerCallbackQuery: ${error.message}`));
+  }
+
+  /** Menyu xabari: [messageId] tahrirlanadi, bo'lmasa (eskirgan, o'chirilgan) — yangisi yuboriladi. */
+  private async show(token: string, chatId: string, screen: HrBotScreen, messageId?: number): Promise<void> {
+    const params = {
+      chat_id: chatId,
+      text: screen.text,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: screen.keyboard },
+    };
+    if (messageId !== undefined) {
+      try {
+        await this.api.call(token, 'editMessageText', { ...params, message_id: messageId });
+        return;
+      } catch (error) {
+        if (!(error instanceof TelegramApiError) || error.status !== 400) throw error;
+        // hech narsa o'zgarmagan — xato emas
+        if (error.message.includes('message is not modified')) return;
+      }
+    }
+    await this.api.call(token, 'sendMessage', params);
+  }
+
+  /** Rahbar chatidagi "Menu" tugmasi buyruqlari ([language] `null` — olib tashlash). Xato bo'lsa ham bot ishlayveradi. */
+  private async setCommands(token: string, chatId: string, language: HrBotLanguage | null): Promise<void> {
+    const scope = { type: 'chat', chat_id: chatId };
+    try {
+      if (!language) await this.api.call(token, 'deleteMyCommands', { scope });
+      else
+        await this.api.call(token, 'setMyCommands', {
+          scope,
+          commands: [
+            { command: 'menu', description: hrBotText(language, 'menuCommand') },
+            { command: 'stop', description: hrBotText(language, 'stopCommand') },
+          ],
+        });
+    } catch (error) {
+      this.logger.warn(`buyruqlar ${chatId}: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * Bot o'chirilyapti yoki almashyapti: rahbar chatlaridagi buyruqlari qolib, o'sha bot keyin boshqa vazifaga qo'yilsa
+   * uning menyusini to'sib qo'ymasin. Telegram javobi kutilmaydi — internet yo'q bo'lsa ham bot o'chadi.
+   */
+  private async clearManagerCommands(): Promise<void> {
+    const token = await this.setting(KEYS.token);
+    if (!token) return;
+    const managers = await this.dataSource.manager.find(HrBotManager, { select: { id: true, chatId: true } });
+    for (const chatId of new Set(managers.map((manager) => manager.chatId)))
+      if (!chatId.startsWith('-')) void this.setCommands(token, chatId, null);
+  }
+
   // ───────────────────────── polling ─────────────────────────
 
   private startPolling(token: string): void {
@@ -488,8 +623,8 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
       api: this.api,
       token,
       title: 'HR boti',
-      // `my_chat_member` — odam botni bloklaganini bilish uchun
-      allowedUpdates: ['message', 'my_chat_member'],
+      // `my_chat_member` — odam botni bloklaganini bilish uchun, `callback_query` — rahbar menyusi tugmalari
+      allowedUpdates: ['message', 'my_chat_member', 'callback_query'],
       logger: this.logger,
       signal: abort.signal,
       // bittasidagi xato qolganlarini to'xtatmasin

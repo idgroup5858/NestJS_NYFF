@@ -7,7 +7,7 @@ import { newId, sha256 } from '../common/ids';
 import { addDays, localDate, localTime } from '../domain/hr-time';
 import { FaceIdService } from '../faceid/faceid.service';
 import type { HrEventRowDto, HrImportDto, HrStaffRowDto, HrSyncDto } from './hr.dto';
-import { HrEvent, HrLeave, HrLink, HrPayment, HrPenalty, HrPlan, HrStaff } from './hr.entities';
+import { HrEvent, HrLeave, HrLink, HrPastTerms, HrPayment, HrPenalty, HrPlan, HrStaff } from './hr.entities';
 
 /** Filialga beriladigan ruxsatlar — undan eskisi u yerdagi davomat ko'rinishiga kerak emas. */
 const LEAVES_DAYS = 400;
@@ -185,7 +185,8 @@ export class HrSyncService {
   /**
    * Filialning HR davomatdagi hamma ma'lumotini tozalash (admin): bu filialga boshqa kompyuterning HR dasturi ulanib
    * qolgan bo'lsa. Filialdagi dastur keyingi almashinuvda ro'yxat, o'tishlar va oylik ma'lumotlarini boshidan yuboradi.
-   * Admin panelda to'lov, ruxsat yoki filial rejasi kiritilgan bo'lsa — `in_use`: ular filialda yo'q, qaytmaydi.
+   * Admin panelda to'lov, ruxsat yoki filial rejasi kiritilgan, o'tishlar qo'lda tuzatilgan bo'lsa — `in_use`: ular
+   * filialda yo'q, qaytmaydi.
    */
   async reset(branchId: string): Promise<void> {
     await this.dataSource.transaction(async (em) => {
@@ -195,7 +196,11 @@ export class HrSyncService {
       const entered =
         (await em.existsBy(HrPayment, { staff: { branchId }, createdBy: Not(IsNull()) })) ||
         (await em.existsBy(HrLeave, { staff: { branchId }, createdAt })) ||
-        (await em.existsBy(HrPlan, { branchId, createdAt }));
+        (await em.existsBy(HrPlan, { branchId, createdAt })) ||
+        (await em.existsBy(HrEvent, [
+          { staff: { branchId }, manual: true },
+          { staff: { branchId }, ignored: true },
+        ]));
       if (entered) fail('in_use', 'hr');
       const staff = await em.find(HrStaff, { where: { branchId }, select: { id: true } });
       await em.delete(HrPayment, { staffId: In(staff.map((person) => person.id)) });
@@ -285,7 +290,10 @@ async function lockLink(em: EntityManager, branchId: string): Promise<HrLink> {
   return em.findOneOrFail(HrLink, { where: { branchId }, lock: { mode: 'pessimistic_write' } });
 }
 
-/** O'tishlarni yozadi; bir xil vaqtdagisi — yangilanadi (tugmasiz o'tish holati keyin aniqlashishi mumkin). */
+/**
+ * O'tishlarni yozadi; bir xil vaqtdagisi — yangilanadi (tugmasiz o'tish holati keyin aniqlashishi mumkin). Admin hisobdan
+ * chiqargani (`ignored`) shunday qoladi.
+ */
 async function saveEvents(em: EntityManager, branchId: string, events: HrEventRowDto[]): Promise<string[]> {
   if (events.length === 0) return [];
   const staff = await em.find(HrStaff, {
@@ -295,7 +303,7 @@ async function saveEvents(em: EntityManager, branchId: string, events: HrEventRo
   const idOf = new Map(staff.map((person) => [person.uid, person.id]));
   const unknown = new Set<string>();
   // bitta INSERT da bir qator ikki marta bo'lmasin (ON CONFLICT DO UPDATE xato beradi)
-  const rows = new Map<string, HrEvent>();
+  const rows = new Map<string, Omit<HrEvent, 'staff' | 'ignored' | 'editedBy'>>();
   for (const { uid, occurredAt, status, label } of events) {
     const staffId = idOf.get(uid);
     if (!staffId) {
@@ -310,6 +318,7 @@ async function saveEvents(em: EntityManager, branchId: string, events: HrEventRo
       time: localTime(at),
       status,
       label: label ?? null,
+      manual: false,
     });
   }
   if (rows.size > 0) await em.upsert(HrEvent, [...rows.values()], ['staffId', 'occurredAt']);
@@ -403,10 +412,10 @@ function samePerson(old: PersonName, row: PersonName): boolean {
   ].some((name) => incoming.includes(name));
 }
 
-/** Oyligi, rejasi, o'tishi, ruxsati va to'lovi yo'q — yo'qotadigan narsasi yo'q. */
+/** Oyligi (oldingisi ham), rejasi, o'tishi, ruxsati va to'lovi yo'q — yo'qotadigan narsasi yo'q. */
 async function isBlank(em: EntityManager, { id, salary, planId }: HrStaff): Promise<boolean> {
   if (salary > 0 || planId) return false;
-  for (const entity of [HrPayment, HrLeave, HrEvent])
+  for (const entity of [HrPayment, HrLeave, HrEvent, HrPastTerms])
     if (await em.existsBy(entity, { staffId: id })) return false;
   return true;
 }

@@ -13,7 +13,8 @@ import { Branch } from '../branches/branch.entity';
 import { fail } from '../common/errors';
 import { pageParams, type Page } from '../common/pagination';
 import { Setting } from '../database/setting.entity';
-import { calculate, type CalcResult } from '../domain/hr-attendance';
+import { REST, type CalcResult } from '../domain/hr-attendance';
+import { calculateByTerms, type TermsPeriod } from '../domain/hr-terms';
 import { addDays, dateRange, isRealDate, localDate, monthBounds } from '../domain/hr-time';
 import {
   HR_EVENT_STATUSES,
@@ -24,15 +25,30 @@ import {
 } from '../domain/hr-types';
 import { hrKeySetting } from '../faceid/hr-keys.service';
 import type { HrEventsQuery, HrPaymentsQuery, HrStaffQuery } from './hr.dto';
-import { HrEvent, hrFullName, HrLeave, HrLink, HrPayment, HrPenalty, HrPlan, HrStaff } from './hr.entities';
+import {
+  HrEvent,
+  hrFullName,
+  HrLeave,
+  HrLink,
+  HrPastTerms,
+  HrPayment,
+  HrPenalty,
+  HrPlan,
+  HrStaff,
+} from './hr.entities';
 
 const MAX_RANGE_DAYS = 400;
+/** Smena boshi shuncha kungacha qidiriladi — undan uzoq dam olmasdan ishlangan bo'lmaydi. */
+const LOOK_BACK = 60;
 
 /** Hisobga kiradigan ma'lumotlar — bir martada, xodim bo'yicha guruhlangan. */
 interface Context {
   events: Map<string, HrEvent[]>;
   leaves: Map<string, HrLeave[]>;
   penalties: HrPenalty[];
+  /** avvalgi haq shartlari, sana bo'yicha o'sish tartibida */
+  pastTerms: Map<string, HrPastTerms[]>;
+  now: Date;
 }
 
 export function toStaffView(staff: HrStaff) {
@@ -77,6 +93,26 @@ export function toPaymentView(payment: HrPayment, staff: HrStaff) {
     createdAt: payment.createdAt,
   };
 }
+
+export function toEventView(event: HrEvent, staff: HrStaff) {
+  const { staffId, occurredAt, date, time, status, label, manual, ignored } = event;
+  return {
+    staffId,
+    branchId: staff.branchId,
+    employeeNo: staff.employeeNo,
+    fullName: hrFullName(staff),
+    occurredAt,
+    date,
+    time,
+    status,
+    label,
+    manual,
+    ignored,
+  };
+}
+
+/** Bitta xodimning bitta kuni: kelib-ketishi, ishlagan vaqti va puli. */
+export type HrDayItem = ReturnType<HrService['dayItem']>;
 
 /**
  * HR davomat — ko'rish (admin, 2026-12-22): kim kelgan, oylik jadval, ish vaqti va oylik hisobi. Hech narsa saqlab
@@ -126,30 +162,29 @@ export class HrService {
     return staff.map(toStaffView).sort(byName);
   }
 
-  /** Bugun (yoki [date]) kim keldi, kim yo'q. */
-  async today(branchId?: string, date = localDate(new Date())) {
+  /**
+   * Bugun (yoki [date]) kim keldi, qancha ishladi va qancha pul bo'ldi; hozir ishda turganniki — shu daqiqagacha.
+   * Ishlayotgan xodimlar va o'sha kuni kelgan bo'shatilganlar.
+   */
+  async today(branchId?: string, date?: string, now = new Date()) {
+    const today = localDate(now);
+    date ??= today;
     if (!isRealDate(date)) fail('invalid_period', date);
     const staff = await this.em.find(HrStaff, {
-      where: { status: 'active', ...inBranch(branchId) },
+      where: inBranch(branchId),
       relations: { plan: true },
     });
-    const context = await this.context(staff, date, date);
-    const items = staff
-      .map((person) => {
-        const day = this.compute(person, context, date, date, false).days[0];
-        return {
-          staffId: person.id,
-          branchId: person.branchId,
-          employeeNo: person.employeeNo,
-          fullName: hrFullName(person),
-          planName: person.plan?.name ?? null,
-          status: day.status,
-          firstIn: day.firstIn,
-          lastOut: day.lastOut,
-          lateSeconds: day.segments.reduce((sum, segment) => sum + segment.lateSeconds, 0),
-        };
-      })
+    const yesterday = addDays(date, -1);
+    const context = await this.context(staff, yesterday, date, now);
+    const shown = staff.filter(
+      ({ id, status }) =>
+        status === 'active' || context.events.get(id)?.some((event) => event.date === date && !event.ignored),
+    );
+    const items = shown
+      .map((person) => this.dayItem(person, context, date))
+      .filter((item) => item.status !== 'inactive')
       .sort(byName);
+    const before = date === today ? staff.map((person) => this.dayItem(person, context, yesterday)) : [];
     const count = (...statuses: HrDayStatus[]) =>
       items.filter((item) => statuses.includes(item.status)).length;
     return {
@@ -159,7 +194,51 @@ export class HrService {
       late: count('late'),
       absent: count('absent'),
       onLeave: count('leave'),
+      working: items.filter((item) => item.openSeconds !== null).length,
+      problems: items.filter((item) => item.problem !== null).length,
+      /** hozir ishda turganlarniki ham (shu daqiqagacha); jarima ayrilmagan, qat'iy oylikdagilar yo'q */
+      pay: items.reduce((sum, item) => sum + (item.pay ?? 0) + item.openPay, 0),
+      /** tungi smena: kecha kirgan, hali chiqmagan — puli kechagi kunda */
+      openBefore: before.filter((item) => item.openSeconds !== null).sort(byName),
+      /** kecha tugmasi bosilmaganlar — bugungi ekranda ham eslatib turiladi, to'g'rilanmasa puli to'liq emas */
+      problemsBefore: before.filter((item) => item.problem !== null).length,
       items,
+    };
+  }
+
+  /** Bitta xodimning kuni — HR boti uchun. */
+  async staffDay(id: string, date: string, now = new Date()): Promise<HrDayItem> {
+    const staff = await this.findStaff(id);
+    return this.dayItem(staff, await this.context([staff], date, date, now), date);
+  }
+
+  private dayItem(person: HrStaff, context: Context, date: string) {
+    const { days, salary } = this.compute(person, context, date, date, false);
+    const [day] = days;
+    const terms = termsOn(person, context.pastTerms.get(person.id), date);
+    return {
+      date,
+      staffId: person.id,
+      branchId: person.branchId,
+      employeeNo: person.employeeNo,
+      fullName: hrFullName(person),
+      planName: terms.plan?.name ?? null,
+      /** `null` — rejasiz (qat'iy oylik): kunlik summasi yo'q */
+      payType: (terms.plan?.payType ?? null) as HrPayType | null,
+      /** shu kundagi stavka; 0 — belgilanmagan */
+      salary: terms.salary,
+      hourlyRate: salary.hourlyRate,
+      status: day.status,
+      segments: day.segments.filter((segment) => !segment.isLeave),
+      firstIn: day.firstIn,
+      lastOut: day.lastOut,
+      lateSeconds: day.segments.reduce((sum, segment) => sum + segment.lateSeconds, 0),
+      workSeconds: day.workSeconds,
+      openSeconds: day.openSeconds,
+      pay: day.pay,
+      openPay: day.openPay,
+      unpaidSeconds: day.unpaidSeconds,
+      problem: day.problem,
     };
   }
 
@@ -168,7 +247,7 @@ export class HrService {
    * xodimlar, shu oyda (yoki keyin) bo'shatilganlar va shu oyda pul olganlar; oydan keyin qo'shilgan yoki yopilgan
    * filialda bo'lib, shu oyda hech narsasi yo'qlari — yo'q.
    */
-  async month(month: string, branchId?: string) {
+  async month(month: string, branchId?: string, now = new Date()) {
     const { from, to } = monthBounds(month);
     const staff = await this.em.find(HrStaff, {
       where: branchId ? { branchId } : {},
@@ -186,6 +265,7 @@ export class HrService {
                 staffId: In(left.map((person) => person.id)),
                 date: Between(from, to),
                 status: In(HR_EVENT_STATUSES.filter(isOpening)),
+                ignored: false,
               },
               select: { staffId: true },
             })
@@ -194,13 +274,13 @@ export class HrService {
     const working = staff.filter(
       (person) => !leftBefore(person, from) || sums.has(person.id) || came.has(person.id),
     );
-    const context = await this.context(working, from, to);
+    const context = await this.context(working, from, to, now);
     const items = working
       .filter(
         ({ id, addedAt, branch }) =>
           (branch!.active && addedAt <= to) ||
           sums.has(id) ||
-          (branch!.active && context.leaves.has(id)) ||
+          (branch!.active && context.leaves.get(id)?.some(leaveInPeriod(from, to))) ||
           context.events.get(id)?.some(inPeriod(from, to)),
       )
       .map((person) => {
@@ -211,6 +291,8 @@ export class HrService {
           planName: person.plan?.name ?? null,
           payType: (person.plan?.payType ?? null) as HrPayType | null,
           days: Object.fromEntries(days.map((day) => [day.date, day.status])),
+          /** «Kirish» yoki «Chiqish» bosilmagan kunlar — pulga to'liq kirmagan */
+          problems: days.filter((day) => day.problem !== null).map((day) => day.date),
           presentDays: totals.presentDays,
           lateDays: days.filter((day) => day.status === 'late').length,
           absentDays: totals.absentDays,
@@ -230,24 +312,41 @@ export class HrService {
   }
 
   /** Bitta xodim: kunma-kun o'tishlar, jami vaqtlar va oylik hisobi. */
-  async attendance(id: string, from: string, to: string, includeLeave: boolean) {
+  async attendance(id: string, from: string, to: string, includeLeave: boolean, now = new Date()) {
     if (!isRealDate(from) || !isRealDate(to) || from > to || addDays(from, MAX_RANGE_DAYS) < to) {
       fail('invalid_period', `${from} – ${to}`);
     }
     const staff = await this.findStaff(id);
-    const context = await this.context([staff], from, to);
+    const context = await this.context([staff], from, to, now);
     const paid =
       staff.addedAt > to && (await this.em.existsBy(HrPayment, { staffId: id, date: Between(from, to) }));
     const result = this.compute(staff, context, from, to, includeLeave, paid);
-    return { staff: toStaffView(staff), plan: staff.plan ? toPlanView(staff.plan) : null, ...result };
+    return {
+      staff: toStaffView(staff),
+      plan: staff.plan ? toPlanView(staff.plan) : null,
+      /** avvalgi shartlar — `to` kunigacha amal qilgan, eskisi birinchi */
+      pastTerms: (context.pastTerms.get(id) ?? []).map(
+        ({ to: until, salary, overtimeRate, overtimeType, planId, plan, penaltyEnabled }) => ({
+          to: until,
+          salary,
+          overtimeRate,
+          overtimeType,
+          planId,
+          planName: plan?.name ?? null,
+          payType: (plan?.payType ?? null) as HrPayType | null,
+          penaltyEnabled,
+        }),
+      ),
+      ...result,
+    };
   }
 
   /** Bitta xodimning oyi: hisoblangan oylik, berilganlar, to'lanishi kerak. */
-  async staffMonth(id: string, month: string) {
+  async staffMonth(id: string, month: string, now = new Date()) {
     const { from, to } = monthBounds(month);
     const staff = await this.findStaff(id);
     const [context, payments, debts] = await Promise.all([
-      this.context([staff], from, to),
+      this.context([staff], from, to, now),
       this.payments({ staffId: id, month }),
       this.sums(null, null, id),
     ]);
@@ -299,17 +398,7 @@ export class HrService {
     if (query.to) qb.andWhere('e.date <= :to', { to: query.to });
     searchStaff(qb, query.search);
     const [rows, total] = await qb.getManyAndCount();
-    const items = rows.map(({ staffId, staff, occurredAt, date, time, status, label }) => ({
-      staffId,
-      branchId: staff!.branchId,
-      employeeNo: staff!.employeeNo,
-      fullName: hrFullName(staff!),
-      occurredAt,
-      date,
-      time,
-      status,
-      label,
-    }));
+    const items = rows.map((event) => toEventView(event, event.staff!));
     return { items, total, page, limit } satisfies Page<unknown>;
   }
 
@@ -354,33 +443,75 @@ export class HrService {
     const own = context.penalties.filter((penalty) => penalty.branchId === staff.branchId);
     const common = context.penalties.filter((penalty) => penalty.branchId === null);
     const events = context.events.get(staff.id) ?? [];
-    const came = events.some((event) => isOpening(event.status) && inPeriod(from, to)(event));
+    const came = events.some(
+      (event) => isOpening(event.status) && !event.ignored && inPeriod(from, to)(event),
+    );
     const outside = leftBefore(staff, from) || (staff.addedAt > to && !paid);
-    return calculate({
-      staff: outside && !came ? { ...staff, salary: 0 } : staff,
-      plan: staff.plan ?? null,
-      events,
-      leaves: context.leaves.get(staff.id) ?? [],
-      // chegarasi teng bo'lsa filialning o'z jarimasi umumiysidan ustun (hisoblagich birinchisini oladi)
-      penalties: [...own, ...common],
-      dateFrom: from,
-      dateTo: to,
-      includeLeave,
-      today: localDate(new Date()),
-      activeFrom: staff.addedAt,
-      activeTo: staff.status === 'dismissed' ? staff.dismissedAt : null,
-    });
+    const periods: TermsPeriod[] = [...(context.pastTerms.get(staff.id) ?? []), { ...staff, to: null }].map(
+      ({ to: until, plan, salary, overtimeRate, overtimeType, penaltyEnabled }) => ({
+        to: until,
+        plan: plan ?? null,
+        staff: { salary: outside && !came ? 0 : salary, overtimeRate, overtimeType, penaltyEnabled },
+      }),
+    );
+    return calculateByTerms(
+      {
+        events,
+        leaves: context.leaves.get(staff.id) ?? [],
+        // chegarasi teng bo'lsa filialning o'z jarimasi umumiysidan ustun (hisoblagich birinchisini oladi)
+        penalties: [...own, ...common],
+        dateFrom: from,
+        dateTo: to,
+        includeLeave,
+        today: localDate(context.now),
+        now: context.now,
+        activeFrom: staff.addedAt,
+        activeTo: staff.status === 'dismissed' ? staff.dismissedAt : null,
+      },
+      periods,
+    );
   }
 
-  /** O'tishlar — tungi smena uchun oldingi va keyingi kun bilan. */
-  private async context(staff: HrStaff[], from: string, to: string): Promise<Context> {
+  /**
+   * O'tishlar qaysi kundan yuklanadi. 12 soatlik chegara smena boshidan sanaladi: yarim tundagi tanaffusdan qaytgan
+   * «Kirish» yangi smena deb olinsa, undan keyingi hamma smena noto'g'ri bo'linib ketadi. Shuning uchun har xodimda
+   * smena aniq boshlangan kungacha qaytiladi — kunning birinchi o'tishi «Kirish» va undan oldin kamida [REST] dam olgan.
+   */
+  private async loadFrom(ids: string[], from: string): Promise<string> {
+    const recent = addDays(from, -2);
+    const rows: { start: string | null }[] = await this.em.query(
+      `SELECT MIN(start)::text AS start FROM (
+         SELECT COALESCE(MAX(date) FILTER (WHERE status = ANY($4) AND NOT ignored AND rested), $2::date) AS start
+         FROM (
+           SELECT "staffId", date, status, ignored,
+             LAG(date) OVER staff IS NULL OR (
+               LAG(date) OVER staff < date
+               AND "occurredAt" - LAG("occurredAt") OVER staff >= make_interval(secs => $5)
+             ) AS rested
+           FROM hr_events
+           WHERE "staffId" = ANY($1) AND date BETWEEN $2 AND $3
+           WINDOW staff AS (PARTITION BY "staffId" ORDER BY "occurredAt")
+         ) events
+         GROUP BY "staffId"
+         HAVING MAX(date) >= $6
+       ) starts`,
+      [ids, addDays(from, -LOOK_BACK), from, HR_EVENT_STATUSES.filter(isOpening), REST, recent],
+    );
+    const start = rows[0]?.start;
+    return start && start < recent ? start : recent;
+  }
+
+  /** O'tishlar va ruxsatlar — tungi smena uchun oldingi ([loadFrom]) va keyingi kunlar bilan. */
+  private async context(staff: HrStaff[], from: string, to: string, now: Date): Promise<Context> {
     const ids = staff.map((person) => person.id);
-    if (ids.length === 0) return { events: new Map(), leaves: new Map(), penalties: [] };
-    const [events, leaves, penalties] = await Promise.all([
+    if (ids.length === 0)
+      return { events: new Map(), leaves: new Map(), penalties: [], pastTerms: new Map(), now };
+    const before = await this.loadFrom(ids, from);
+    const [events, leaves, penalties, pastTerms] = await Promise.all([
       this.em
         .createQueryBuilder(HrEvent, 'e')
         .where('e.staffId IN (:...ids)', { ids })
-        .andWhere('e.date BETWEEN :from AND :to', { from: addDays(from, -1), to: addDays(to, 1) })
+        .andWhere('e.date BETWEEN :before AND :after', { before, after: addDays(to, 1) })
         .orderBy('e.occurredAt', 'ASC')
         .getMany(),
       this.em
@@ -389,20 +520,21 @@ export class HrService {
         .andWhere(
           new Brackets((where) => {
             where
-              .where("l.type = 'days' AND l.dateFrom <= :to AND l.dateTo >= :from", { from, to })
-              // tungi smena oldingi kundan ochilgan bo'lishi mumkin
-              .orWhere("l.type = 'hours' AND l.date BETWEEN :before AND :to", {
-                before: addDays(from, -1),
-                to,
-              });
+              .where("l.type = 'days' AND l.dateFrom <= :to AND l.dateTo >= :before", { before, to })
+              .orWhere("l.type = 'hours' AND l.date BETWEEN :before AND :to", { before, to });
           }),
         )
         .orderBy('l.createdAt', 'ASC')
         .addOrderBy('l.id', 'ASC')
         .getMany(),
       this.em.find(HrPenalty, { order: { id: 'ASC' } }),
+      this.em.find(HrPastTerms, {
+        where: { staffId: In(ids) },
+        relations: { plan: true },
+        order: { to: 'ASC' },
+      }),
     ]);
-    return { events: group(events), leaves: group(leaves), penalties };
+    return { events: group(events), leaves: group(leaves), penalties, pastTerms: group(pastTerms), now };
   }
 }
 
@@ -410,7 +542,16 @@ export class HrService {
 export const inBranch = (branchId: string | null | undefined): FindOptionsWhere<HrStaff> =>
   branchId ? { branchId } : { branch: { active: true } };
 
+/** [date] kuni amal qilgan shart: stavka va reja. */
+const termsOn = (staff: HrStaff, past: HrPastTerms[] | undefined, date: string): HrStaff | HrPastTerms =>
+  past?.find((terms) => terms.to >= date) ?? staff;
+
 const inPeriod = (from: string, to: string) => (event: HrEvent) => event.date >= from && event.date <= to;
+
+const leaveInPeriod = (from: string, to: string) => (leave: HrLeave) =>
+  leave.type === 'days'
+    ? leave.dateFrom! <= to && leave.dateTo! >= from
+    : leave.date! >= from && leave.date! <= to;
 
 /** [from] gacha ishdan bo'shagan. */
 const leftBefore = (staff: HrStaff, from: string): boolean =>

@@ -197,10 +197,50 @@ export class HrStaff {
   penaltyEnabled: boolean;
 }
 
+/**
+ * Xodimning avvalgi haq shartlari — [to] kunigacha (shu kun ham) amal qilgan. Stavka yoki reja o'zgarsa oldingi kunlar
+ * eskisi bo'yicha hisoblanaveradi. Hozirgisi — `hr_staff` da; bu yerda yozuv yo'q bo'lsa — boshidan shu shart.
+ */
+@Entity('hr_past_terms')
+export class HrPastTerms {
+  @PrimaryColumn({ type: 'varchar', length: ID_LENGTH })
+  staffId: string;
+
+  @ManyToOne(() => HrStaff, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'staffId' })
+  staff?: HrStaff;
+
+  @PrimaryColumn({ type: 'date' })
+  to: string;
+
+  @Column('bigint', { transformer: bigintNumber })
+  salary: number;
+
+  @Column('bigint', { transformer: bigintNumber })
+  overtimeRate: number;
+
+  @Column({ type: 'varchar', length: 10 })
+  overtimeType: HrOvertimeType;
+
+  @Index()
+  @Column({ type: 'varchar', length: ID_LENGTH, nullable: true })
+  planId: string | null;
+
+  @ManyToOne(() => HrPlan, { nullable: true, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'planId' })
+  plan?: HrPlan | null;
+
+  @Column()
+  penaltyEnabled: boolean;
+}
+
 export const hrFullName = (staff: Pick<HrStaff, 'firstName' | 'lastName' | 'middleName'>): string =>
   [staff.lastName, staff.firstName, staff.middleName].filter(Boolean).join(' ');
 
-/** Terminaldan o'tish (faqat vaqti va tugmasi — surat yo'q). Bir xodimning bir vaqtdagi o'tishi — bitta yozuv. */
+/**
+ * Terminaldan o'tish (faqat vaqti va tugmasi — surat yo'q). Bir xodimning bir vaqtdagi o'tishi — bitta yozuv. Tugma
+ * bosilmay qolganini admin qo'lda yozadi ([manual]), adashib bosilganini hisobdan chiqaradi ([ignored]).
+ */
 @Entity('hr_events')
 @Index(['staffId', 'date'])
 @Index(['date'])
@@ -227,6 +267,17 @@ export class HrEvent {
 
   @Column({ type: 'varchar', length: 64, nullable: true })
   label: string | null;
+
+  @Column({ default: false })
+  manual: boolean;
+
+  /** hisobga olinmaydi; filial shu o'tishni qayta yuborsa ham saqlanib qoladi */
+  @Column({ default: false })
+  ignored: boolean;
+
+  /** kim qo'lda yozgan yoki hisobdan chiqargan (`users.id`) */
+  @Column({ type: 'varchar', length: ID_LENGTH, nullable: true })
+  editedBy: string | null;
 }
 
 /** Ruxsat: `days` — sanalar oralig'i, `hours` — bir kunda soat oralig'i. */

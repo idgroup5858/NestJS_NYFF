@@ -1,6 +1,6 @@
 /** Filial HR dasturidagi `calculator.spec.ts` bilan bir xil holatlar — ikkala hisob bir xil chiqishi shart. */
 import type { HrEventStatus } from './hr-types';
-import { toDate } from './hr-time';
+import { addDays, toDate } from './hr-time';
 import { calculate, type CalcEvent, type CalcInput, type CalcPlan } from './hr-attendance';
 
 // 2026-10: 1-oktyabr — payshanba, Du–Ju bo'yicha 22 ish kuni
@@ -34,6 +34,7 @@ function input(overrides: Partial<CalcInput>): CalcInput {
     dateTo: '2026-10-05',
     includeLeave: false,
     today: '2026-10-31',
+    now: toDate('2026-10-31', '12:00:00'),
     ...overrides,
   };
 }
@@ -303,5 +304,319 @@ describe('calculate — ruxsat', () => {
     );
     expect(result.totals.penaltySeconds).toBe(0);
     expect(result.days[0].leave).toMatchObject({ id: 'hlv_8', type: 'hours' });
+  });
+});
+
+/** "12 soatlik" reja: har kim har xil vaqtda keladi, 150 000 so'm — 12 soatga (soatiga 12 500). Faqat server hisobida. */
+describe('calculate — kunlik pul va bosilmagan tugma', () => {
+  const freePlan: CalcPlan = {
+    ...dayPlan,
+    shift: 'full',
+    payType: 'daily',
+    checkIn: '09:00',
+    checkOut: '21:00',
+    breakStart: null,
+    breakEnd: null,
+    overtimeIn: null,
+    overtimeOut: null,
+    checkPenalty: false,
+    breakPenalty: false,
+    workDays: [1, 2, 3, 4, 5, 6, 7],
+  };
+  const D = '2026-10-05';
+  const NEXT = '2026-10-06';
+  const free = (events: CalcEvent[], overrides: Partial<CalcInput> = {}) =>
+    calculate(
+      input({
+        plan: freePlan,
+        staff: { salary: 150_000, overtimeRate: 0, overtimeType: 'hourly', penaltyEnabled: false },
+        dateTo: NEXT,
+        events,
+        ...overrides,
+      }),
+    );
+  const at = (date: string, time: string) => ({ today: date, now: toDate(date, time) });
+
+  it.each([
+    ['09:00:00', '21:00:00', 150_000],
+    ['09:00:00', '20:30:00', 143_750], // yarim soat oldin ketdi
+    ['11:20:00', '19:50:00', 106_250], // boshqa vaqtda keldi
+    ['00:30:00', '12:30:00', 150_000],
+  ])('%s–%s → %i', (from, to, pay) => {
+    const { days, salary, totals } = free([ev(D, from, 'checkIn'), ev(D, to, 'checkOut')]);
+    expect(days[0]).toMatchObject({ status: 'present', pay, openPay: 0, openSeconds: null, problem: null });
+    expect(days[0].segments[0]).toMatchObject({ state: 'done', lateSeconds: 0, earlySeconds: 0 });
+    expect(salary.total).toBe(pay);
+    expect(totals).toMatchObject({ penaltySeconds: 0, problemDays: 0 });
+  });
+
+  it('12 soatdan ortig‘iga pul yo‘q — ishlagan vaqti ko‘rinadi', () => {
+    const { days, salary, totals } = free([ev(D, '09:00:00', 'checkIn'), ev(D, '22:00:00', 'checkOut')]);
+    expect(days[0]).toMatchObject({ workSeconds: 13 * 3600, unpaidSeconds: 3600, pay: 150_000 });
+    expect(totals).toMatchObject({ workSeconds: 13 * 3600, unpaidSeconds: 3600 });
+    expect(salary).toMatchObject({ earned: 150_000, normalAmount: 150_000, total: 150_000 });
+    // hozir ishda — summa 12 soatda to'xtaydi
+    const live = free([ev(D, '09:00:00', 'checkIn')], at(D, '22:30:00')).days[0];
+    expect(live).toMatchObject({ openSeconds: 13.5 * 3600, unpaidSeconds: 1.5 * 3600, openPay: 150_000 });
+    // ketib qaytgan bo'lsa — hammasi birga 12 soat
+    const twice = [
+      ev(D, '08:00:00', 'checkIn'),
+      ev(D, '14:00:00', 'checkOut'),
+      ev(D, '15:00:00', 'checkIn'),
+      ev(D, '23:00:00', 'checkOut'),
+    ];
+    expect(free(twice).days[0]).toMatchObject({ workSeconds: 14 * 3600, pay: 150_000 });
+    expect(free(twice.slice(0, 3), at(D, '22:00:00')).days[0]).toMatchObject({
+      pay: 75_000,
+      openPay: 75_000,
+      unpaidSeconds: 3600,
+    });
+  });
+
+  it('kechki smena 20:00 – ertasi 08:00: har kecha to‘liq 12 soat', () => {
+    const night = (date: string) => [
+      ev(date, '20:00:00', 'checkIn'),
+      ev(addDays(date, 1), '08:00:00', 'checkOut'),
+    ];
+    const { days, salary, totals } = free([...night(D), ...night(NEXT)]);
+    expect(days.map((day) => [day.pay, day.unpaidSeconds, day.problem])).toEqual([
+      [150_000, 0, null],
+      [150_000, 0, null],
+    ]);
+    expect(salary.total).toBe(300_000);
+    expect(totals.presentDays).toBe(2);
+    // yarim tundan keyin hali ishda
+    expect(free(night(D).slice(0, 1), at(NEXT, '02:00:00')).days[0]).toMatchObject({
+      openSeconds: 6 * 3600,
+      openPay: 75_000,
+    });
+  });
+
+  it('chegara smenaga, kalendar kuniga emas: yarim tundan keyingi tanaffus', () => {
+    const shifts = (from: string) => [
+      ev(from, '20:00:00', 'checkIn'),
+      ev(addDays(from, 1), '00:30:00', 'checkOut'),
+      ev(addDays(from, 1), '01:00:00', 'checkIn'),
+      ev(addDays(from, 1), '09:30:00', 'checkOut'), // jami 13 soat
+    ];
+    const { days, salary } = free([...shifts(D), ...shifts(NEXT)], { dateTo: '2026-10-07' });
+    // 6-sanada 8,5 soat kechagi smenadan (7,5 tasi pullik) va 4 soat yangisidan
+    expect(days.map((day) => day.unpaidSeconds)).toEqual([0, 3600, 3600]);
+    expect(days.map((day) => day.pay)).toEqual([50_000 + 6_250, 93_750 + 56_250, 93_750]);
+    expect(salary.total).toBe(300_000);
+  });
+
+  it('kechasi ishlab, dam olib kunduzi ham kelgan — yangi smena', () => {
+    const events = [
+      ev(D, '20:00:00', 'checkIn'),
+      ev(NEXT, '08:00:00', 'checkOut'),
+      ev(NEXT, '12:00:00', 'checkIn'),
+      ev(NEXT, '20:00:00', 'checkOut'),
+    ];
+    expect(free(events).days.map((day) => day.pay)).toEqual([150_000, 100_000]);
+  });
+
+  it('ruxsat yoki dam olish kuni kelgan bo‘lsa — uning «Chiqish» i oldingi smenani yopmaydi', () => {
+    const events = [
+      ev('2026-10-06', '18:00:00', 'checkIn'), // «Chiqish» bosilmagan
+      ev('2026-10-07', '07:30:00', 'checkIn'),
+      ev('2026-10-07', '09:30:00', 'checkOut'),
+    ];
+    const leave = {
+      id: 'l1',
+      type: 'days' as const,
+      dateFrom: '2026-10-07',
+      dateTo: '2026-10-07',
+      date: null,
+      timeFrom: null,
+      timeTo: null,
+      comment: null,
+    };
+    const range = { dateFrom: '2026-10-06', dateTo: '2026-10-07' };
+    const onLeave = free(events, { ...range, leaves: [leave] });
+    expect(onLeave.days[0]).toMatchObject({ problem: 'noOut', pay: 0 });
+    expect(onLeave.days[1]).toMatchObject({ status: 'leave', problem: null, pay: 0, firstIn: '07:30:00' });
+    // chorshanba — dam olish
+    const dayOff = free(events, { ...range, plan: { ...freePlan, workDays: [1, 2, 4, 5, 6, 7] } });
+    expect(dayOff.days[0]).toMatchObject({ problem: 'noOut', pay: 0 });
+    expect(dayOff.days[1]).toMatchObject({ status: 'dayOff', problem: null, pay: 0 });
+    // kirishi bo'lmasa — oldingi smenaniki
+    expect(free([events[0], events[2]], { ...range, leaves: [leave] }).days[0]).toMatchObject({
+      problem: null,
+      workSeconds: 15.5 * 3600,
+      pay: 150_000,
+    });
+    // ruxsat kechasi kelib, ertasiga ketgan: ertasi kun "Kirish bosilmagan" emas, keyingi kelishi — hisobda
+    const night = free(
+      [
+        ev('2026-10-07', '18:00:00', 'checkIn'),
+        ev('2026-10-08', '02:00:00', 'checkOut'),
+        ev('2026-10-08', '10:00:00', 'checkIn'),
+        ev('2026-10-08', '20:00:00', 'checkOut'),
+      ],
+      { dateFrom: '2026-10-08', dateTo: '2026-10-08', leaves: [leave] },
+    );
+    expect(night.days[0]).toMatchObject({ problem: null, workSeconds: 10 * 3600, pay: 125_000 });
+  });
+
+  it('chegara faqat kunlik haqda: soatbay va qo‘shimcha ish — to‘liq', () => {
+    const long = [ev(D, '09:00:00', 'checkIn'), ev(D, '22:00:00', 'checkOut')];
+    const hourly = free(long, {
+      plan: { ...freePlan, payType: 'hourly' },
+      staff: { salary: 10_000, overtimeRate: 0, overtimeType: 'hourly', penaltyEnabled: false },
+    });
+    expect(hourly.days[0]).toMatchObject({ pay: 130_000, unpaidSeconds: 0 });
+    const extra = free(
+      [
+        ev(D, '08:00:00', 'checkIn'),
+        ev(D, '20:00:00', 'checkOut'),
+        ev(D, '21:00:00', 'overtimeIn'),
+        ev(D, '23:00:00', 'overtimeOut'),
+      ],
+      { plan: { ...freePlan, overtimeIn: '21:00', overtimeOut: '23:00' } },
+    );
+    expect(extra.days[0]).toMatchObject({ pay: 175_000, unpaidSeconds: 0 });
+  });
+
+  it('yarim tundan keyin ketsa ham — kirgan kuniga', () => {
+    const { days } = free([ev(D, '15:00:00', 'checkIn'), ev(NEXT, '02:00:00', 'checkOut')]);
+    expect(days.map((day) => day.pay)).toEqual([137_500, 0]);
+    expect(days[0].segments[0].out).toMatchObject({ date: NEXT, time: '02:00:00' });
+    expect(days[1]).toMatchObject({ segments: [], problem: null });
+  });
+
+  it('hali chiqmagan: shu daqiqagacha — alohida, oylikka qo‘shilmaydi', () => {
+    const { days, salary, totals } = free([ev(D, '09:00:00', 'checkIn')], at(D, '15:30:00'));
+    expect(days[0]).toMatchObject({
+      status: 'present',
+      workSeconds: 0,
+      pay: 0,
+      openSeconds: 6.5 * 3600,
+      openPay: 81_250,
+      lastOut: null,
+      problem: null,
+    });
+    expect(days[0].segments[0].state).toBe('open');
+    expect(salary.total).toBe(0);
+    expect(totals.workSeconds).toBe(0);
+  });
+
+  it('chiqib qaytgan: yopilgani ham, hozirgisi ham', () => {
+    const events = [
+      ev(D, '09:00:00', 'checkIn'),
+      ev(D, '12:00:00', 'checkOut'),
+      ev(D, '14:00:00', 'checkIn'),
+    ];
+    expect(free(events, at(D, '16:00:00')).days[0]).toMatchObject({ pay: 37_500, openPay: 25_000 });
+  });
+
+  it('16 soatgacha — ishda, keyin — «Chiqish» bosilmagan, pul yo‘q', () => {
+    const events = [ev(D, '09:00:00', 'checkIn')];
+    expect(free(events, at(NEXT, '01:00:00')).days[0]).toMatchObject({ openPay: 150_000, problem: null });
+    const late = free(events, at(NEXT, '01:00:01'));
+    expect(late.days[0]).toMatchObject({ openSeconds: null, openPay: 0, pay: 0, problem: 'noOut' });
+    expect(late.totals).toMatchObject({ problemDays: 1, presentDays: 1 });
+  });
+
+  it('bir kun «Chiqish», ertasiga «Kirish» unutilgan — 36 soatga ulanmaydi', () => {
+    const { days, salary, totals } = free([ev(D, '09:00:00', 'checkIn'), ev(NEXT, '21:00:00', 'checkOut')]);
+    expect(days.map((day) => day.problem)).toEqual(['noOut', 'noIn']);
+    expect(days.map((day) => day.segments.map((s) => s.state))).toEqual([['noOut'], ['noIn']]);
+    expect(salary.total).toBe(0);
+    expect(totals.problemDays).toBe(2);
+  });
+
+  it('qo‘lda yozilgan vaqt bilan o‘sha ikki kun to‘liq hisoblanadi', () => {
+    const manual = (date: string, time: string, status: HrEventStatus) => ({
+      ...ev(date, time, status),
+      manual: true,
+    });
+    const { days, salary } = free([
+      ev(D, '09:00:00', 'checkIn'),
+      manual(D, '21:00:00', 'checkOut'),
+      manual(NEXT, '10:00:00', 'checkIn'),
+      ev(NEXT, '21:00:00', 'checkOut'),
+    ]);
+    expect(days.map((day) => day.pay)).toEqual([150_000, 137_500]);
+    expect(days.map((day) => day.problem)).toEqual([null, null]);
+    expect(days[0].segments[0]).toMatchObject({ in: { manual: false }, out: { manual: true } });
+    expect(salary.total).toBe(287_500);
+  });
+
+  it('«Kirish» ikki marta, «Chiqish» ikki marta — vaqt ikki marta to‘lanmaydi', () => {
+    const { days } = free([
+      ev(D, '09:00:00', 'checkIn'),
+      ev(D, '10:00:00', 'checkIn'),
+      ev(D, '20:00:00', 'checkOut'),
+      ev(D, '21:00:00', 'checkOut'),
+    ]);
+    expect(days[0]).toMatchObject({ pay: 125_000, problem: 'noOut' });
+    expect(days[0].segments.map((s) => s.state)).toEqual(['noOut', 'done', 'noIn']);
+  });
+
+  it('10 daqiqa ichidagi takror bosish — birinchisi hisob, xato emas', () => {
+    const { days } = free([
+      ev(D, '09:00:00', 'checkIn'),
+      ev(D, '09:00:20', 'checkIn'),
+      ev(D, '21:00:00', 'checkOut'),
+      ev(D, '21:09:00', 'checkOut'),
+    ]);
+    expect(days[0]).toMatchObject({ pay: 150_000, problem: null });
+    expect(days[0].segments).toHaveLength(1);
+    expect(days[0].events).toHaveLength(4);
+  });
+
+  it('hisobdan chiqarilgan o‘tish — faqat ko‘rinadi', () => {
+    const wrong = { ...ev(D, '12:00:00', 'checkOut'), ignored: true };
+    const { days } = free([ev(D, '09:00:00', 'checkIn'), wrong, ev(D, '21:00:00', 'checkOut')]);
+    expect(days[0]).toMatchObject({ pay: 150_000, problem: null });
+    expect(days[0].events.map((event) => event.ignored)).toEqual([false, true, false]);
+
+    const only = free([{ ...ev(D, '09:00:00', 'checkIn'), ignored: true }]);
+    expect(only.days[0]).toMatchObject({ status: 'absent', firstIn: null, segments: [] });
+  });
+
+  it('uzun reja (24 soatlik navbat) — chegara rejadan 4 soat ko‘p', () => {
+    const plan = { ...freePlan, checkIn: '09:00', checkOut: '08:00' }; // 23 soat
+    const events = [ev(D, '09:00:00', 'checkIn'), ev(NEXT, '10:00:00', 'checkOut')];
+    expect(free(events, { plan }).days[0]).toMatchObject({
+      workSeconds: 25 * 3600,
+      unpaidSeconds: 2 * 3600,
+      pay: 150_000,
+      problem: null,
+    });
+  });
+
+  it('kunduzgi smena: yarim tundan keyin "hozir ishda" emas', () => {
+    const plan: CalcPlan = { ...freePlan, shift: 'day' };
+    const events = [ev(D, '18:00:00', 'checkIn')];
+    expect(free(events, { plan, ...at(D, '23:59:00') }).days[0].segments[0].state).toBe('open');
+    expect(free(events, { plan, ...at(NEXT, '00:01:00') }).days[0].problem).toBe('noOut');
+  });
+
+  it('kunlik summalar yig‘indisi — oylik hisob bilan bir xil (jarimasiz)', () => {
+    const { days, salary } = free(
+      [
+        ev(D, '09:00:00', 'checkIn'),
+        ev(D, '19:00:00', 'checkOut'),
+        ev(NEXT, '10:00:00', 'checkIn'),
+        ev(NEXT, '20:00:00', 'checkOut'),
+        ev(NEXT, '20:30:00', 'overtimeIn'),
+        ev(NEXT, '22:30:00', 'overtimeOut'),
+      ],
+      {
+        plan: { ...freePlan, overtimeIn: '21:00', overtimeOut: '23:00' },
+        staff: { salary: 150_000, overtimeRate: 5_000, overtimeType: 'hourly', penaltyEnabled: false },
+      },
+    );
+    expect(days.map((day) => day.pay)).toEqual([125_000, 160_000]);
+    expect(salary.total).toBe(285_000);
+  });
+
+  it('stavka yo‘q — 0; rejasiz (qat’iy oylik) — kunlik summasi yo‘q', () => {
+    const events = [ev(D, '09:00:00', 'checkIn'), ev(D, '21:00:00', 'checkOut')];
+    const staff = { salary: 0, overtimeRate: 0, overtimeType: 'hourly' as const, penaltyEnabled: false };
+    expect(free(events, { staff }).days[0].pay).toBe(0);
+    expect(free(events, { plan: null }).days[0]).toMatchObject({ pay: null, openPay: 0, problem: null });
   });
 });

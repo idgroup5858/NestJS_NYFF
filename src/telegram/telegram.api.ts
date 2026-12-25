@@ -36,7 +36,7 @@ export interface TgUpload {
   data: Buffer;
 }
 
-/** Inline tugma bosildi (FaceID ruxsati: "Ruxsat berish" / "Rad etish"). */
+/** Inline tugma bosildi (FaceID ruxsati: "Ruxsat berish" / "Rad etish"; HR boti — rahbar menyusi). */
 export interface TgCallbackQuery {
   id: string;
   from: TgUser;

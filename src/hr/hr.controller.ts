@@ -16,6 +16,7 @@ import { HrBranchId, HrGuard } from '../faceid/hr.guard';
 import { HrManageService } from './hr-manage.service';
 import { HrSyncService } from './hr-sync.service';
 import {
+  CreateHrEventDto,
   CreateHrLeaveDto,
   CreateHrPaymentDto,
   HrAttendanceQuery,
@@ -32,6 +33,7 @@ import {
   HrSyncDto,
   HrTermsDto,
   HrTodayQuery,
+  UpdateHrEventDto,
   UpdateHrLeaveDto,
   UpdateHrPaymentDto,
   UpdateHrPenaltyDto,
@@ -91,7 +93,31 @@ export class HrAdminController {
     return this.hr.staffMonth(id, query.month);
   }
 
-  /** Oylik belgilash: summa, qo'shimcha ish haqi, ish rejasi, jarima. */
+  /** «Kirish» / «Chiqish» bosilmay qolgan — vaqtini qo'lda yozish. */
+  @Post('staff/:id/events')
+  createEvent(@Param('id') id: string, @Body() dto: CreateHrEventDto, @CurrentUser() user: AuthUser) {
+    return this.manage.createEvent(id, dto, user.id);
+  }
+
+  /** Adashib bosilgan o'tishni hisobdan chiqarish yoki qaytarish (`:at` — `occurredAt`). */
+  @Patch('staff/:id/events/:at')
+  updateEvent(
+    @Param('id') id: string,
+    @Param('at') at: string,
+    @Body() dto: UpdateHrEventDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.manage.updateEvent(id, at, dto.ignored, user.id);
+  }
+
+  /** Faqat qo'lda yozilgani o'chiriladi. */
+  @Delete('staff/:id/events/:at')
+  @HttpCode(204)
+  removeEvent(@Param('id') id: string, @Param('at') at: string) {
+    return this.manage.removeEvent(id, at);
+  }
+
+  /** Oylik belgilash: summa, qo'shimcha ish haqi, ish rejasi, jarima va qaysi kundan. */
   @Patch('staff/:id')
   setTerms(@Param('id') id: string, @Body() dto: HrTermsDto) {
     return this.manage.setTerms(id, dto);

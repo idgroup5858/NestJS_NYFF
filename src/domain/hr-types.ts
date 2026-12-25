@@ -38,6 +38,16 @@ export type HrPaymentType = (typeof HR_PAYMENT_TYPES)[number];
 export const HR_PAYMENT_METHODS = ['cash', 'card', 'corporate'] as const;
 export type HrPaymentMethod = (typeof HR_PAYMENT_METHODS)[number];
 
-/** `inactive` — xodim qo'shilishidan oldingi yoki bo'shatilganidan keyingi (o'tishsiz) kun. */
+/**
+ * `inactive` — xodim qo'shilishidan oldingi yoki bo'shatilganidan keyingi (o'tishsiz) kun; `notWorked` — erkin rejadagi
+ * (har kuni ish kuni, kelish vaqti tekshirilmaydi) xodim ishlamagan kun: dam olganmi, kelmaganmi — bilib bo'lmaydi.
+ */
 export type HrDayStatus =
-  'present' | 'late' | 'absent' | 'leave' | 'dayOff' | 'future' | 'noPlan' | 'inactive';
+  'present' | 'late' | 'absent' | 'notWorked' | 'leave' | 'dayOff' | 'future' | 'noPlan' | 'inactive';
+
+/**
+ * Bitta kelib-ketish holati: `done` — kirgan va chiqqan, `open` — hozir ishda, `noOut` — «Chiqish» bosilmagan, `noIn` —
+ * «Kirish» bosilmagan. Oxirgi ikkitasi pulga hisoblanmaydi — admin vaqtini qo'lda yozadi.
+ */
+export type HrSegmentState = 'done' | 'open' | 'noOut' | 'noIn';
+export type HrDayProblem = 'noOut' | 'noIn';

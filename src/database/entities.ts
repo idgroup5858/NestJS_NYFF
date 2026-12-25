@@ -4,7 +4,16 @@ import { Warehouse } from '../branches/warehouse.entity';
 import { Expense } from '../expenses/expense.entity';
 import { FaceIdEvent } from '../faceid/faceid-event.entity';
 import { FaceIdRequest } from '../faceid/faceid-request.entity';
-import { HrEvent, HrLeave, HrLink, HrPayment, HrPenalty, HrPlan, HrStaff } from '../hr/hr.entities';
+import {
+  HrEvent,
+  HrLeave,
+  HrLink,
+  HrPastTerms,
+  HrPayment,
+  HrPenalty,
+  HrPlan,
+  HrStaff,
+} from '../hr/hr.entities';
 import { HrBotManager, HrBotRequest } from '../hr-bot/hr-bot.entities';
 import { Category } from '../menu/category.entity';
 import { Product } from '../menu/product.entity';
@@ -56,6 +65,7 @@ export const ENTITIES = [
   HrPlan,
   HrPenalty,
   HrStaff,
+  HrPastTerms,
   HrEvent,
   HrLeave,
   HrPayment,

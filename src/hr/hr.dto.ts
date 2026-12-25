@@ -155,6 +155,33 @@ export class HrTermsDto {
   @IsOptional()
   @IsBoolean()
   penaltyEnabled?: boolean;
+
+  /**
+   * Qaysi kundan: oldingi kunlar avvalgi shartda qoladi, undan keyingi hamma shartda faqat yuborilgan maydonlar
+   * almashadi; kelgusi kun — `invalid_period`. `null` — hamma kunlarga (boshidan shunday bo'lgandek). Berilmasa —
+   * hozirgi shart tuzatiladi, undan oldingilariga tegilmaydi.
+   */
+  @IsOptional()
+  @Matches(DATE_KEY_PATTERN)
+  from?: string | null;
+}
+
+/** Bosilmay qolgan tugma — admin qo'lda yozadi. */
+export class CreateHrEventDto {
+  @Matches(DATE_KEY_PATTERN)
+  date: string;
+
+  @Matches(HR_TIME_PATTERN)
+  time: string;
+
+  @IsIn(HR_EVENT_STATUSES)
+  status: HrEventStatus;
+}
+
+export class UpdateHrEventDto {
+  /** `true` — adashib bosilgan, hisobga olinmasin */
+  @IsBoolean()
+  ignored: boolean;
 }
 
 /** Ish rejasining o'zi (admin ham, filialdan ko'chirish ham). */

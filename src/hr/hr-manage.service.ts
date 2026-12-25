@@ -1,16 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, In, IsNull, Not } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull, Not } from 'typeorm';
 import { Branch } from '../branches/branch.entity';
 import { fail } from '../common/errors';
 import { newId } from '../common/ids';
 import { pageParams } from '../common/pagination';
-import { isRealDate, localDate, localTime, monthBounds } from '../domain/hr-time';
+import { changeTerms, type Terms } from '../domain/hr-terms';
+import { isRealDate, localDate, localTime, monthBounds, toDate } from '../domain/hr-time';
 import { HrBotService } from '../hr-bot/hr-bot.service';
 import type { HrBotLanguage } from '../hr-bot/hr-bot.texts';
 import { leaveNotice, paymentNotice, type NoticePerson } from './hr-notices';
 import { planRow } from './hr-sync.service';
 import type {
+  CreateHrEventDto,
   CreateHrLeaveDto,
   CreateHrPaymentDto,
   HrLeaveFields,
@@ -23,8 +25,25 @@ import type {
   UpdateHrPenaltyDto,
   UpdateHrPlanDto,
 } from './hr.dto';
-import { hrFullName, HrLeave, HrPayment, HrPenalty, HrPlan, HrStaff } from './hr.entities';
-import { HrService, inBranch, searchStaff, toPaymentView, toPlanView, toStaffView } from './hr.service';
+import {
+  HrEvent,
+  hrFullName,
+  HrLeave,
+  HrPastTerms,
+  HrPayment,
+  HrPenalty,
+  HrPlan,
+  HrStaff,
+} from './hr.entities';
+import {
+  HrService,
+  inBranch,
+  searchStaff,
+  toEventView,
+  toPaymentView,
+  toPlanView,
+  toStaffView,
+} from './hr.service';
 
 type LeaveValues = Pick<HrLeave, 'type' | 'dateFrom' | 'dateTo' | 'date' | 'timeFrom' | 'timeTo' | 'comment'>;
 
@@ -48,25 +67,77 @@ export class HrManageService {
 
   // ───────────────────────── oylik belgilash ─────────────────────────
 
-  async setTerms(id: string, dto: HrTermsDto) {
-    const staff = await this.hr.findStaff(id);
-    const planId = dto.planId === undefined ? staff.planId : dto.planId || null;
-    if (planId && planId !== staff.planId) {
-      const usable = await this.em.existsBy(HrPlan, [
-        { id: planId, branchId: staff.branchId },
-        { id: planId, branchId: IsNull() },
-      ]);
-      if (!usable) fail('not_found', `plan ${planId}`);
-    }
-    await this.em.update(HrStaff, id, {
-      salary: dto.salary ?? staff.salary,
-      overtimeRate: dto.overtimeRate ?? staff.overtimeRate,
-      overtimeType: dto.overtimeType ?? staff.overtimeType,
-      planId,
+  /**
+   * Shart [dto.from] kunidan: oldingi kunlar avvalgisi bo'yicha hisoblanaveradi, keyingilarida faqat yuborilgan maydonlar
+   * almashadi. Hozirgisi — `hr_staff` da, avvalgilari — `hr_past_terms` da.
+   */
+  async setTerms(id: string, dto: HrTermsDto, now = new Date()) {
+    const { from } = dto;
+    if (from && (!isRealDate(from) || from > localDate(now))) fail('invalid_period', from);
+    await this.dataSource.transaction(async (em) => {
+      const staff =
+        (await em.findOne(HrStaff, { where: { id }, lock: { mode: 'pessimistic_write' } })) ??
+        fail('not_found', `staff ${id}`);
+      const planId = dto.planId === undefined ? staff.planId : dto.planId || null;
+      if (planId && planId !== staff.planId) {
+        const usable = await em.existsBy(HrPlan, [
+          { id: planId, branchId: staff.branchId },
+          { id: planId, branchId: IsNull() },
+        ]);
+        if (!usable) fail('not_found', `plan ${planId}`);
+      }
+      const change = defined<Partial<Terms>>({
+        salary: dto.salary ?? undefined,
+        overtimeRate: dto.overtimeRate ?? undefined,
+        overtimeType: dto.overtimeType ?? undefined,
+        planId: dto.planId === undefined ? undefined : planId,
+        penaltyEnabled: dto.penaltyEnabled ?? undefined,
+      });
+      const next = pickTerms({ ...staff, ...change });
       // rejasiz xodimda kechikish degan narsa yo'q
-      penaltyEnabled: planId !== null && (dto.penaltyEnabled ?? staff.penaltyEnabled),
+      if (planId === null) next.penaltyEnabled = false;
+      if (from === null) await em.delete(HrPastTerms, { staffId: id });
+      else if (from) await changePastTerms(em, staff, change, from);
+      await em.update(HrStaff, id, next);
     });
     return toStaffView(await this.hr.findStaff(id));
+  }
+
+  // ───────────────────────── o'tishlarni tuzatish ─────────────────────────
+
+  /** Shu soniyada boshqa o'tish bo'lsa — keyingisiga (terminalniki ustiga yozilmasin). */
+  async createEvent(staffId: string, dto: CreateHrEventDto, userId: string, now = new Date()) {
+    const staff = await this.hr.findStaff(staffId);
+    if (!isRealDate(dto.date)) fail('invalid_period', dto.date);
+    let at = toDate(dto.date, dto.time);
+    if (at > now) fail('invalid_period', `${dto.date} ${dto.time}`);
+    while (await this.em.existsBy(HrEvent, { staffId, occurredAt: at })) at = new Date(at.getTime() + 1000);
+    const event: HrEvent = {
+      staffId,
+      occurredAt: at,
+      date: localDate(at),
+      time: localTime(at),
+      status: dto.status,
+      label: null,
+      manual: true,
+      ignored: false,
+      editedBy: userId,
+    };
+    await this.em.insert(HrEvent, event);
+    return toEventView(event, staff);
+  }
+
+  async updateEvent(staffId: string, at: string, ignored: boolean, userId: string) {
+    const event = await this.findEvent(staffId, at);
+    await this.em.update(HrEvent, { staffId, occurredAt: event.occurredAt }, { ignored, editedBy: userId });
+    return toEventView({ ...event, ignored }, event.staff!);
+  }
+
+  async removeEvent(staffId: string, at: string): Promise<void> {
+    const event = await this.findEvent(staffId, at);
+    // terminalniki o'chirilmaydi: filial qayta yuborishi mumkin — u hisobdan chiqariladi
+    if (!event.manual) fail('forbidden', 'terminal');
+    await this.em.delete(HrEvent, { staffId, occurredAt: event.occurredAt });
   }
 
   // ───────────────────────── ish rejalari ─────────────────────────
@@ -90,13 +161,12 @@ export class HrManageService {
   async updatePlan(id: string, dto: UpdateHrPlanDto) {
     const plan = (await this.em.findOneBy(HrPlan, { id })) ?? fail('not_found', `plan ${id}`);
     const branchId = dto.branchId === undefined ? plan.branchId : await this.branchScope(dto.branchId);
-    // bitta filialga o'tkazilsa — boshqa filial xodimlari rejasiz qolmasin
-    if (
-      branchId &&
-      branchId !== plan.branchId &&
-      (await this.em.existsBy(HrStaff, { planId: id, branchId: Not(branchId) }))
-    ) {
-      fail('in_use', 'hr_staff');
+    // bitta filialga o'tkazilsa — boshqa filial xodimlari rejasiz qolmasin (avvalgi shartida ham: filial o'chirilsa reja ham o'chadi)
+    if (branchId && branchId !== plan.branchId) {
+      const elsewhere = Not(branchId);
+      if (await this.em.existsBy(HrStaff, { planId: id, branchId: elsewhere })) fail('in_use', 'hr_staff');
+      if (await this.em.existsBy(HrPastTerms, { planId: id, staff: { branchId: elsewhere } }))
+        fail('in_use', 'hr_past_terms');
     }
     const next = { ...planRow({ ...plan, ...defined(dto) }, branchId, plan.createdAt), id };
     checkPlan(next);
@@ -104,10 +174,11 @@ export class HrManageService {
     return toPlanView(next, await this.em.countBy(HrStaff, { planId: id, status: 'active' }));
   }
 
-  /** Xodimga (bo'shatilganiga ham) biriktirilgan reja o'chirilmaydi — `in_use`. */
+  /** Xodimga (bo'shatilganiga ham) hozir yoki avval biriktirilgan reja o'chirilmaydi — `in_use`. */
   async removePlan(id: string): Promise<void> {
     if (!(await this.em.existsBy(HrPlan, { id }))) fail('not_found', `plan ${id}`);
     if (await this.em.existsBy(HrStaff, { planId: id })) fail('in_use', 'hr_staff');
+    if (await this.em.existsBy(HrPastTerms, { planId: id })) fail('in_use', 'hr_past_terms');
     await this.em.delete(HrPlan, id);
   }
 
@@ -233,6 +304,15 @@ export class HrManageService {
 
   // ───────────────────────── yordamchi ─────────────────────────
 
+  private async findEvent(staffId: string, at: string): Promise<HrEvent> {
+    const occurredAt = new Date(at);
+    if (Number.isNaN(occurredAt.getTime())) fail('invalid_input', 'at');
+    return (
+      (await this.em.findOne(HrEvent, { where: { staffId, occurredAt }, relations: { staff: true } })) ??
+      fail('not_found', `event ${at}`)
+    );
+  }
+
   private async findLeave(id: string): Promise<HrLeave> {
     return (
       (await this.em.findOne(HrLeave, { where: { id }, relations: { staff: true } })) ??
@@ -288,6 +368,38 @@ export class HrManageService {
       this.logger.warn(`xabar navbatga qo'yilmadi: ${(error as Error).message}`);
     }
   }
+}
+
+const pickTerms = ({ salary, overtimeRate, overtimeType, planId, penaltyEnabled }: Terms): Terms => ({
+  salary,
+  overtimeRate,
+  overtimeType,
+  planId,
+  penaltyEnabled,
+});
+
+/** Avvalgi shartlar: [from] gacha bo'lgani joyida qoladi, undan keyingilarida [change] almashadi (`changeTerms`). */
+async function changePastTerms(
+  em: EntityManager,
+  staff: HrStaff,
+  change: Partial<Terms>,
+  from: string,
+): Promise<void> {
+  const past = await em.find(HrPastTerms, { where: { staffId: staff.id }, order: { to: 'ASC' } });
+  const planIds = [staff, change, ...past].flatMap(({ planId }) => planId ?? []);
+  const payTypes = new Map(
+    (await em.findBy(HrPlan, { id: In(planIds) })).map((plan) => [plan.id, plan.payType]),
+  );
+  const rows = changeTerms(
+    [...past, { ...pickTerms(staff), to: null }],
+    change,
+    from,
+    (planId) => payTypes.get(planId ?? '') ?? null,
+  )
+    .slice(0, -1)
+    .map((row) => ({ ...pickTerms(row), staffId: staff.id, to: row.to! }));
+  await em.delete(HrPastTerms, { staffId: staff.id });
+  if (rows.length) await em.insert(HrPastTerms, rows);
 }
 
 /** Yuborilgan maydonlar (PATCH). */

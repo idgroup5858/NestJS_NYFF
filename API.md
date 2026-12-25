@@ -1931,6 +1931,14 @@ interface HrBotStatus {
 | `DELETE /telegram/hr/managers/:id` | `204` | `not_found` |
 | `POST /telegram/hr/test` | `{ sent }` | `telegram_not_connected` |
 
+**Rahbar menyusi** (2026-12-25, `src/hr/hr-bot-menu.ts`). Ulangan rahbar **shaxsiy chatda** istalgan narsa yozsa yoki `/menu`
+bossa: filial → xodimlar (🔴 tugma bosilmagan, 🟢 hozir ishda, ✅ ketgan, ▫️ kelmagan; summasi bilan, 10 tadan) → xodimning kuni:
+kelgan-ketgan vaqti, ishlagan soati va puli — ishda bo'lsa shu daqiqagacha, 12 soatdan ortig'i «pulga qo'shilmagan» deb, tugma
+bosilmagan bo'lsa summa o'rniga «Chiqish bosilmagan». «Bugun» / «Kecha» almashtiriladi, o'sha xabarning o'zi yangilanadi. Bitta filialga ulangan rahbar to'g'ri xodimlarga
+o'tadi. Ruxsat **har bosishda** qayta tekshiriladi (`hr_bot_managers`): boshqa filial yoki uzilgan rahbar hech narsa ko'rmaydi;
+guruhlarda menyu ham, summa ham yo'q. Tugma ma'lumoti: `hr:b`, `hr:l:<filial>:<t|y>:<sahifa>`, `hr:s:<xodim>:<t|y>:<sahifa>`.
+Summalar — `HrService` dan ([16](#16-hr-davomat)), admin paneldagi bilan bir xil.
+
 Filial (`X-Hr-Key`, har 5 soniyada): `POST /hr/bot/sync { done: number[], revision?: string }` →
 `{ revision, config?, requests }`. `config` — faqat o'zgarganda: `{ bot: { token, username } | null, language, eventMode,
 branchName, managers: chatId[] }`. `requests` — bajarilgach `done` da qaytariladi:
@@ -1956,8 +1964,35 @@ Hamma filial xodimlarining davomati va oyligi — admin panelda bitta joyda (202
   qaytadi (davomatni o'z ekranida ko'rsatishi uchun), **oylik summasi qaytmaydi**.
 
 Ikki filialda ishlaydigan odam — ikkita alohida xodim; tabel raqami filiallarda bir xil bo'lishi mumkin. Hisob
-(`src/domain/hr-attendance.ts`) — filial HR dasturidagi hisoblagichning aynan nusxasi (qoidalari — `NestJS_HR_System_NYFF`
-`PLAN.md` 5-bo'lim); natija saqlanmaydi, har safar o'tishlardan qayta hisoblanadi. Sana va vaqt — doim Toshkent (UTC+5).
+(`src/domain/hr-attendance.ts`) — filial HR dasturidagi hisoblagich bilan bir xil (qoidalari — `NestJS_HR_System_NYFF`
+`PLAN.md` 5-bo'lim), kunlik pul, stavka tarixi va qo'lda tuzatish esa faqat markazda (2026-12-25); natija saqlanmaydi, har
+safar o'tishlardan qayta hisoblanadi. Sana va vaqt — doim Toshkent (UTC+5).
+
+**Kunlik pul.** Kunlik (`daily`) stavka rejadagi ish soatiga bo'linadi: 150 000 so'm, 09:00–21:00 → soatiga 12 500. Pul
+«Kirish» va «Chiqish» orasidagi haqiqiy vaqtga: 11,5 soat — 143 750. Hali chiqmaganniki shu daqiqagacha — alohida
+(`openPay`), oylikka «Chiqish» dan keyin qo'shiladi. Tungi smena puli — kirgan kunida: 20:00 da kelib ertasiga 08:00 da
+ketgan — o'sha kuni 12 soat, 150 000.
+
+**Kunlik haq chegarasi.** Rejadagi soatdan (12) ortiq ishlaganiga pul qo'shilmaydi: 13 soat ham — 150 000. Ortig'i ishlagan
+vaqtida ko'rinadi (`workSeconds`) va alohida beriladi (`unpaidSeconds`). Chegara smenaga, kalendar kuniga emas: ketib yana
+kelgan bo'lsa, birinchi kirganidan 16 soat ichidagisi o'sha smena, sanasi boshqa bo'lib orada 3 soat va undan ko'p dam olgan
+bo'lsa — yangi smena. Faqat `daily` rejada; soatbay, oylik va o'z tugmasi bosilgan qo'shimcha ishga tegishli emas.
+
+**Bosilmagan tugma.** Kirgandan 16 soat o'tsa (reja 12 soatdan uzun bo'lsa — reja + 4 soat) smena yopilgan hisoblanmaydi:
+keyin bosilgan «Chiqish» unga ulanmaydi. Bunday kun — `problem`: `noOut` («Chiqish» yo'q) yoki `noIn` («Kirish» yo'q), shu
+qismiga pul yo'q, admin vaqtini qo'lda yozadi (`POST …/events`). Faqat oxirgi «Kirish» yopiladi. O'sha tugma 10 daqiqa ichida
+yana bosilsa — takror, hisobga olinmaydi. Kunlik ruxsatda yoki dam olish kuni kelgani ham hisobga kirmaydi («Chiqish» i bilan
+birga), lekin oldingi yopilmagan smena undan keyin yopilmaydi.
+
+**Erkin reja** — hamma kun ish kuni va kelish vaqti tekshirilmaydi (`checkPenalty: false`, `workDays` — 7 ta): ishlamagan kun
+`absent` emas, `notWorked`.
+
+**Haq shartlari tarixi.** Stavka, reja, qo'shimcha ish haqi va jarima belgisi tanlangan kundan o'zgaradi — oldingi kunlar
+avvalgisi bo'yicha qoladi (`PATCH /hr-admin/staff/:id`, `from`). O'sha kundan keyin boshlangan shartlarda faqat yuborilgan
+maydonlar almashadi: reja o'zgartirilsa, orada oshirilgan stavka o'z kunida qoladi (ish haqi turi boshqa kunlarga stavka reja
+bilan birga o'tadi). Jarima qoidasi bitta ish haqi turidagi jami kechikishdan tanlanadi, har davr undan kechikishiga yarasha va
+o'z stavkasi bo'yicha to'laydi. Rejaning o'zini tahrirlash esa o'tgan kunlarga ham ta'sir
+qiladi — yangi qoida uchun yangi reja ochiladi.
 
 ### 16.1 Turlar
 
@@ -1970,8 +2005,10 @@ type HrLeaveType = 'days' | 'hours'
 type HrPaymentType = 'advance' | 'salary' | 'bonus' | 'debt'
 type HrPaymentMethod = 'cash' | 'card' | 'corporate'
 type HrEventStatus = 'checkIn' | 'checkOut' | 'breakOut' | 'breakIn' | 'overtimeIn' | 'overtimeOut'
-/** inactive — xodim qo'shilishidan oldingi / bo'shatilgandan keyingi kun; noPlan — rejasiz xodim kelmagan kun */
-type HrDayStatus = 'present' | 'late' | 'absent' | 'leave' | 'dayOff' | 'future' | 'noPlan' | 'inactive'
+/** inactive — xodim qo'shilishidan oldingi / bo'shatilgandan keyingi kun; noPlan — rejasiz xodim kelmagan kun; notWorked — erkin rejada ishlamagan kun */
+type HrDayStatus = 'present' | 'late' | 'absent' | 'notWorked' | 'leave' | 'dayOff' | 'future' | 'noPlan' | 'inactive'
+type HrDayProblem = 'noOut' | 'noIn'                    // «Chiqish» / «Kirish» bosilmagan
+type HrSegmentState = 'done' | 'open' | HrDayProblem    // open — hozir ishda
 
 interface HrBranchLink {
   id: ID; name: string
@@ -2020,16 +2057,36 @@ interface HrSalary {
 }
 interface HrTotals {
   workSeconds: number; normalSeconds: number; overtimeSeconds: number; penaltySeconds: number; planSeconds: number
+  unpaidSeconds: number          // workSeconds ning pulga kirmagan qismi (kunlik haq chegarasi)
   overtimeCount: number; workDays: number; presentDays: number; absentDays: number
+  problemDays: number            // tugma bosilmagan kunlar
+}
+interface HrTodayItem {          // bitta xodimning bitta kuni; puli — pay + openPay
+  date: DateKey; staffId: ID; branchId: ID; employeeNo: number; fullName: string
+  planName: string | null; payType: HrPayType | null   // null — rejasiz (qat'iy oylik)
+  salary: number; hourlyRate: number                   // shu kungi stavka; 0 — belgilanmagan
+  status: HrDayStatus; segments: HrSegment[]           // ruxsat kunlari — bo'sh
+  firstIn: string | null; lastOut: string | null; lateSeconds: number
+  workSeconds: number            // faqat yopilgan vaqtlar
+  openSeconds: number | null     // hozir ishda: oxirgi kirganidan beri; ishda emas — null
+  pay: number | null             // workSeconds uchun, jarimasiz (u oy bo'yicha); rejasiz — null
+  openPay: number                // openSeconds uchun, hozirgacha
+  unpaidSeconds: number          // rejadagi soatdan ortig'i — pulga kirmagan; hozir ishda turganniki ham
+  problem: HrDayProblem | null
 }
 interface HrToday {
   date: DateKey; total: number; present: number /* kech kelganlar ham */; late: number; absent: number; onLeave: number
-  items: { staffId: ID; branchId: ID; employeeNo: number; fullName: string; planName: string | null
-           status: HrDayStatus; firstIn: string | null; lastOut: string | null; lateSeconds: number }[]
+  working: number                // hozir ishda
+  problems: number               // tugma bosilmaganlar
+  pay: number                    // hammasining shu kungi puli, ishlayotganlarniki ham (hozirgacha); qat'iy oylikdagilar yo'q
+  openBefore: HrTodayItem[]      // faqat bugun: kecha kirgan, hali chiqmaganlar — puli kechagi kunda
+  problemsBefore: number         // faqat bugun: kecha tugmasi bosilmaganlar soni (eslatma uchun)
+  items: HrTodayItem[]
 }
 interface HrMonthRow {
   staff: HrStaff; planName: string | null; payType: HrPayType | null
   days: Record<DateKey, HrDayStatus>
+  problems: DateKey[]  // tugma bosilmagan kunlar — pulga to'liq kirmagan
   presentDays: number /* kechikkan kunlar ham */; lateDays: number; absentDays: number; workDays: number
   workSeconds: number; overtimeSeconds: number; penaltySeconds: number
   salary: HrSalary
@@ -2039,9 +2096,11 @@ interface HrMonthRow {
   toPay: number      // salary.total − paid; manfiy — ortiqcha berilgan
 }
 interface HrMonth { month: string; days: DateKey[]; items: HrMonthRow[] }  // faol + shu oyda / keyin bo'shatilganlar; fullName bo'yicha
+interface HrMark { date: DateKey; time: string; status: HrEventStatus; label: string | null; manual: boolean /* admin yozgan */ }
 interface HrSegment {
-  in: { time: string; status: HrEventStatus; label: string | null } | null
-  out: { time: string; status: HrEventStatus; label: string | null } | null
+  in: HrMark | null
+  out: HrMark | null             // tungi smenada — keyingi kun
+  state: HrSegmentState
   planIn: string | null; planOut: string | null
   lateSeconds: number; earlySeconds: number; workSeconds: number; isOvertime: boolean; isLeave: boolean
 }
@@ -2049,16 +2108,25 @@ interface HrDay {
   date: DateKey; isWorkDay: boolean; status: HrDayStatus
   leave: { id: ID; type: HrLeaveType; comment: string | null } | null
   segments: HrSegment[]
-  events: { time: string; status: HrEventStatus; label: string | null }[]
+  events: (HrMark & { occurredAt: string; ignored: boolean /* hisobdan chiqarilgan */ })[]
   firstIn: string | null; lastOut: string | null
   workSeconds: number; penaltySeconds: number; overtimeSeconds: number
+  openSeconds: number | null; pay: number | null; openPay: number; unpaidSeconds: number; problem: HrDayProblem | null   // HrTodayItem dagidek
 }
-interface HrAttendance { staff: HrStaff; plan: HrPlan | null; days: HrDay[]; totals: HrTotals; salary: HrSalary }
+interface HrPastTerms {           // [to] kunigacha (shu kun ham) amal qilgan haq sharti
+  to: DateKey; salary: number; overtimeRate: number; overtimeType: HrOvertimeType
+  planId: ID | null; planName: string | null; payType: HrPayType | null; penaltyEnabled: boolean
+}
+interface HrAttendance {
+  staff: HrStaff; plan: HrPlan | null
+  pastTerms: HrPastTerms[]        // eskisi birinchi; hozirgisi — staff da
+  days: HrDay[]; totals: HrTotals; salary: HrSalary
+}
 interface HrStaffMonth {
   month: string; salary: HrSalary; paid: number; bonus: number; debt: number; debtTotal: number; toPay: number
   payments: HrPayment[]   // shu oyniki, yangisi birinchi
 }
-interface HrEventRow { staffId: ID; branchId: ID; employeeNo: number; fullName: string; occurredAt: string; date: DateKey; time: string; status: HrEventStatus; label: string | null }
+interface HrEventRow { staffId: ID; branchId: ID; employeeNo: number; fullName: string; occurredAt: string; date: DateKey; time: string; status: HrEventStatus; label: string | null; manual: boolean; ignored: boolean }
 ```
 
 ### 16.2 Admin (`/api/hr-admin`, rol `admin`)
@@ -2066,14 +2134,17 @@ interface HrEventRow { staffId: ID; branchId: ID; employeeNo: number; fullName: 
 | So'rov | Javob |
 |---|---|
 | `GET /hr-admin/branches` | `HrBranchLink[]` (faol filiallar) |
-| `POST /hr-admin/branches/:id/reset` (204) | filialning HR davomatdagi hamma ma'lumoti o'chadi, HR dasturi uni boshidan yuboradi; admin panelda to'lov, ruxsat yoki filial rejasi kiritilgan bo'lsa — `in_use` |
+| `POST /hr-admin/branches/:id/reset` (204) | filialning HR davomatdagi hamma ma'lumoti o'chadi, HR dasturi uni boshidan yuboradi; admin panelda to'lov, ruxsat, filial rejasi yoki qo'lda tuzatilgan o'tish bo'lsa — `in_use` |
 | `GET /hr-admin/today?branchId=&date=` | `HrToday` (`date` — standart bugun) |
 | `GET /hr-admin/month?month=&branchId=` | `HrMonth` (sahifalanmaydi; qidiruv va sahifalash — ekranda) |
 | `GET /hr-admin/staff?branchId=&status=` | `HrStaff[]` (`status` — standart `active`) |
 | `GET /hr-admin/staff/:id/attendance?from=&to=&includeLeave=` | `HrAttendance` (`includeLeave=true` — ruxsat kunlari oylikka qo'shilgan hisob) |
 | `GET /hr-admin/staff/:id/month?month=` | `HrStaffMonth` |
-| `PATCH /hr-admin/staff/:id` `{salary?, overtimeRate?, overtimeType?, planId?, penaltyEnabled?}` | `HrStaff` |
-| `GET /hr-admin/plans` · `POST` · `PATCH /:id` · `DELETE /:id` (204) | `HrPlan[]` / `HrPlan`; tana — `HrPlan` maydonlari (`id`, `staffCount` siz). Biriktirilgan reja o'chirilmaydi — `in_use` |
+| `PATCH /hr-admin/staff/:id` `{salary?, overtimeRate?, overtimeType?, planId?, penaltyEnabled?, from?}` | `HrStaff`. `from` — qaysi kundan (`DateKey`, bugundan keyin emas): oldingi kunlar avvalgi shartda qoladi, keyingilarida faqat yuborilgan maydonlar almashadi. Shart o'zgarmay, `from` hozirgi shart boshlangan kundan keyin bo'lsa — uning boshlanish kuni surildi, oradagi kunlar avvalgi shartga o'tadi; `null` — hamma kunlarga (tarix o'chadi); berilmasa — hozirgi shartning o'zi tuzatiladi |
+| `POST /hr-admin/staff/:id/events` `{date, time: 'HH:MM', status}` | `HrEventRow` (`manual: true`) — bosilmay qolgan tugma; kelgusi vaqt — `invalid_period` |
+| `PATCH /hr-admin/staff/:id/events/:occurredAt` `{ignored}` | `HrEventRow` — adashib bosilganini hisobdan chiqarish / qaytarish (filial qayta yuborsa ham saqlanadi). `occurredAt` — ISO, URL'da kodlangan |
+| `DELETE /hr-admin/staff/:id/events/:occurredAt` (204) | faqat qo'lda yozilgani; terminalniki — `forbidden` |
+| `GET /hr-admin/plans` · `POST` · `PATCH /:id` · `DELETE /:id` (204) | `HrPlan[]` / `HrPlan`; tana — `HrPlan` maydonlari (`id`, `staffCount` siz). Xodimga hozir yoki avval biriktirilgan reja o'chirilmaydi — `in_use` |
 | `GET /hr-admin/penalties` · `POST` · `PATCH /:id` · `DELETE /:id` (204) | `HrPenalty[]` / `HrPenalty`; `percent` > 100 — `invalid_amount` |
 | `GET /hr-admin/leaves?branchId=&staffId=&search=&page=&limit=` | `Page<HrLeave>` (yangisi birinchi) |
 | `POST /hr-admin/leaves` `{staffId}` yoki `{allStaff:true, branchId?}` + `{type, dateFrom, dateTo \| date, timeFrom, timeTo, comment?}` | `{created: number}` |
