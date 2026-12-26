@@ -3,8 +3,8 @@
  * hisoblagich bilan bir xil (`NestJS_HR_System_NYFF/src/attendance/calculator.ts`, qoidalari — uning PLAN.md 5-bo'limi):
  * o'tishlarni juftlash, kechikish / erta ketish, oylik / kunlik / soatbay stavka, jarima chegaralari, qo'shimcha ish,
  * ruxsatlar. Biri o'zgarsa — ikkinchisi ham (testlari ham bir xil: `hr-attendance.spec.ts`). Faqat shu yerda (2026-12-25):
- * hozir ishda turganning puli, kunlik summa, bosilmagan tugma belgisi, qo'lda tuzatilgan o'tishlar va kunlik haqning
- * chegarasi (rejadagi 12 soatdan ortig'iga pul yo'q).
+ * hozir ishda turganning puli, kunlik summa, bosilmagan tugma belgisi, qo'lda tuzatilgan o'tishlar, kunlik haqning
+ * chegarasi (rejadagi 12 soatdan ortig'iga pul yo'q) va ortiqcha bosilgan «Chiqish» ([isSpareClosing]).
  */
 import {
   isOpening,
@@ -231,7 +231,7 @@ export function countWorkDays(plan: CalcPlan, from: string, to: string): number 
   return dateRange(from, to).filter((date) => isWorkDay(plan, date)).length;
 }
 
-const maxShiftSeconds = (plan: CalcPlan | null): number =>
+export const maxShiftSeconds = (plan: CalcPlan | null): number =>
   Math.max(MAX_SHIFT, plan ? dailyPlanSeconds(plan) + OVER_PLAN : 0);
 
 const secondsBetween = (from: Date, to: Date): number => Math.round((to.getTime() - from.getTime()) / 1000);
@@ -243,6 +243,29 @@ interface WorkSegment extends Segment {
   penaltyIn: boolean;
   penaltyOut: boolean;
   unpaidSeconds: number;
+}
+
+/**
+ * Kirishsiz «Chiqish» — xato emas, ortiqcha bosilgan: (1) smenani rahbar qo'lda yopgan (svet o'chgan), xodim keyin o'zi
+ * ham bosgan yoki terminaldagisi kechikib kelgan; (2) «Kirish» o'rniga adashib bosib, darhol to'g'rilagan.
+ */
+function isSpareClosing(
+  event: CalcEvent,
+  next: CalcEvent | undefined,
+  closed: ClosedShift | null,
+  maxShift: number,
+) {
+  if (next && isOpening(next.status) && secondsBetween(event.occurredAt, next.occurredAt) <= REPEAT)
+    return true;
+  if (!closed || secondsBetween(closed.inAt, event.occurredAt) > maxShift) return false;
+  return closed.manual || (Boolean(event.manual) && secondsBetween(closed.outAt, event.occurredAt) < REST);
+}
+
+/** Oxirgi yopilgan kirish: [manual] — «Chiqish» i qo'lda yozilgan. */
+interface ClosedShift {
+  inAt: Date;
+  outAt: Date;
+  manual: boolean;
 }
 
 const toRef = ({ date, time, status, label, manual = false }: CalcEvent): EventRef => ({
@@ -277,8 +300,9 @@ function pairSegments(input: CalcInput): WorkSegment[] {
   /** faqat oxirgi kirish yopiladi: undan oldingisi yopilmagan bo'lsa — «Chiqish» bosilmagan */
   let current: WorkSegment | null = null;
   let previous: CalcEvent | null = null;
+  let closed: ClosedShift | null = null;
 
-  for (const event of sorted) {
+  for (const [index, event] of sorted.entries()) {
     const opening = isOpening(event.status);
     const rule = RULES[event.status];
     let skipped = false;
@@ -335,6 +359,8 @@ function pairSegments(input: CalcInput): WorkSegment[] {
         ? current
         : null;
     current = null;
+    if (!open && isSpareClosing(event, sorted[index + 1], closed, maxShift)) continue;
+    closed = open && { inAt: open.inAt!, outAt: event.occurredAt, manual: event.manual ?? false };
     const closeLeave = open ? hoursLeaveFor(leaves, open.date) : hoursLeave;
     const penaltyOut = penalty && !(closeLeave && event.status === 'checkOut');
 

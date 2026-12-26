@@ -5,11 +5,13 @@ import { Branch } from '../branches/branch.entity';
 import { fail } from '../common/errors';
 import { newId } from '../common/ids';
 import { pageParams } from '../common/pagination';
+import { splitByMonth } from '../domain/hr-balance';
 import { changeTerms, type Terms } from '../domain/hr-terms';
 import { isRealDate, localDate, localTime, monthBounds, toDate } from '../domain/hr-time';
+import type { HrEventStatus, HrPaymentMethod } from '../domain/hr-types';
 import { HrBotService } from '../hr-bot/hr-bot.service';
 import type { HrBotLanguage } from '../hr-bot/hr-bot.texts';
-import { leaveNotice, paymentNotice, type NoticePerson } from './hr-notices';
+import { leaveNotice, paymentNotice, settlementNotice, type NoticePerson } from './hr-notices';
 import { planRow } from './hr-sync.service';
 import type {
   CreateHrEventDto,
@@ -109,19 +111,25 @@ export class HrManageService {
   async createEvent(staffId: string, dto: CreateHrEventDto, userId: string, now = new Date()) {
     const staff = await this.hr.findStaff(staffId);
     if (!isRealDate(dto.date)) fail('invalid_period', dto.date);
-    let at = toDate(dto.date, dto.time);
+    const at = toDate(dto.date, dto.time);
     if (at > now) fail('invalid_period', `${dto.date} ${dto.time}`);
+    return this.punch(staff, dto.status, at, userId);
+  }
+
+  /** Qo'lda yozilgan o'tish; vaqtini chaqiruvchi tekshirgan. */
+  async punch(staff: HrStaff, status: HrEventStatus, at: Date, editedBy: string) {
+    const staffId = staff.id;
     while (await this.em.existsBy(HrEvent, { staffId, occurredAt: at })) at = new Date(at.getTime() + 1000);
     const event: HrEvent = {
       staffId,
       occurredAt: at,
       date: localDate(at),
       time: localTime(at),
-      status: dto.status,
+      status,
       label: null,
       manual: true,
       ignored: false,
-      editedBy: userId,
+      editedBy,
     };
     await this.em.insert(HrEvent, event);
     return toEventView(event, staff);
@@ -279,11 +287,56 @@ export class HrManageService {
       salarySnapshot: staff.salary,
       createdBy: userId,
       createdAt: now,
+      settledAt: null,
     };
     checkPayment(payment);
     await this.em.insert(HrPayment, payment);
     await this.notifyPayment(staff, payment, false);
     return toPaymentView(payment, staff);
+  }
+
+  /**
+   * Hisob-kitob (HR botidan): [order.at] gacha yig'ilgan pul berildi — keyingisi 0 dan. Rahbar ko'rgan summa
+   * ([order.amount]) o'zgargan bo'lsa (ikkinchi marta bosildi, boshqa rahbar berib qo'ydi, o'tish keldi) — yozilmaydi,
+   * `false`. Eski oylarniki o'sha oyga yoziladi: "to'lov sanasi — qaysi oy hisobiga".
+   */
+  async settle(
+    staff: HrStaff,
+    order: { at: Date; amount: number; method: HrPaymentMethod; comment: string },
+    now = new Date(),
+  ): Promise<boolean> {
+    const { at, amount, method, comment } = order;
+    const balance = await this.dataSource.transaction(async (em) => {
+      // ikki rahbar bir vaqtda bossa — navbat bilan
+      await em.query('SELECT 1 FROM hr_staff WHERE id = $1 FOR NO KEY UPDATE', [staff.id]);
+      const current = await this.hr.balance(staff.id, at);
+      if (!current.payable || amount <= 0 || current.amount !== amount) return null;
+      const date = localDate(at);
+      const rows = splitByMonth(amount, current.months).map((part): HrPayment => {
+        const thisMonth = date.startsWith(part.month);
+        return {
+          id: newId('hpy'),
+          staffId: staff.id,
+          type: 'salary',
+          amount: part.amount,
+          method,
+          comment,
+          date: thisMonth ? date : monthBounds(part.month).to,
+          time: thisMonth ? localTime(at) : '23:59:59',
+          salarySnapshot: staff.salary,
+          createdBy: null,
+          createdAt: now,
+          settledAt: at,
+        };
+      });
+      await em.insert(HrPayment, rows);
+      return current;
+    });
+    if (!balance) return false;
+    await this.notify([staff], true, (lang, person) =>
+      settlementNotice(lang, person, { ...balance, at, method, comment }),
+    );
+    return true;
   }
 
   async updatePayment(id: string, dto: UpdateHrPaymentDto) {

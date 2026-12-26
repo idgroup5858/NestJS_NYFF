@@ -1,6 +1,6 @@
-import { localTime } from '../domain/hr-time';
+import { localDate, localTime } from '../domain/hr-time';
 import type { HrBotLanguage } from '../hr-bot/hr-bot.texts';
-import type { HrDayItem } from './hr.service';
+import type { HrBalance, HrDayItem, HrMissedPunch } from './hr.service';
 
 /** HR boti menyusi matnlari (Telegram, HTML) — vaqt va pulni `HrService` hisoblagan, bu yerda faqat yoziladi. */
 const TEXT = {
@@ -33,9 +33,8 @@ const TEXT = {
     now: 'hozir ishda',
     noOut: '«Chiqish» bosilmagan',
     noIn: '«Kirish» bosilmagan',
-    problemNote:
-      "Bosilmagan joyi hisobga kirmadi. Vaqtini administrator panelda («HR davomat») qo'lda yozishi kerak.",
-    manualNote: "✍️ — vaqtni administrator qo'lda yozgan",
+    problemNote: "Bosilmagan joyi hisobga kirmadi — vaqtini pastdagi tugma bilan qo'ying.",
+    manualNote: "✍️ — vaqti qo'lda yozilgan",
     workTime: 'Ishlagan vaqti',
     soFar: 'Hozirgacha',
     total: 'Jami',
@@ -50,6 +49,52 @@ const TEXT = {
     sum: "so'm",
     hours: 'soat',
     minutes: 'daqiqa',
+    days: 'kun',
+    settle: '🧾 Hisob-kitob',
+    settleTitle: '🧾 <b>Hisob-kitob</b>',
+    lastSettled: 'Oxirgi hisob-kitob: {at}',
+    firstSettle: 'Hisob {at} dan boshlangan, hali hisob-kitob qilinmagan',
+    since: 'Shundan beri',
+    advances: 'Avans berilgan',
+    toPay: 'Berish kerak',
+    overpaid: 'Ortiqcha berilgan',
+    overpaidNote: 'keyingi hisobdan ayriladi',
+    debt: 'Qarzi: {sum} — bu summadan ayrilmagan',
+    settleProblems:
+      "Tugma bosilmagan kunlar: {days}. Ularning puli to'liq qo'shilmagan — avval vaqtini qo'ying",
+    settleLive: "Hozir ishda — {time} gacha hisoblandi, davomi keyingi hisobga o'tadi",
+    settleAsk: 'Shu summa berildimi? Tasdiqlansa, hisob shu daqiqadan 0 dan boshlanadi.',
+    paidCash: '💵 Ha, naqd berildi',
+    paidCard: '💳 Ha, kartaga berildi',
+    no: "⬅️ Yo'q, orqaga",
+    settled: '✅ <b>Hisob-kitob qilindi: {sum}</b>\nHisob {time} dan yana 0 dan boshlandi.',
+    settleChanged: "⚠️ Summa o'zgardi — qaytadan tekshirib, tasdiqlang.",
+    settleNothing: "ℹ️ Hozir berish kerak bo'lgan summa yo'q.",
+    settleComment: 'Hisob-kitob — {name} (Telegram)',
+    putOut: "🚪 Chiqish qo'yish",
+    putIn: "🚪 Kirish qo'yish",
+    outTitle: "🚪 <b>O'rniga «Chiqish» qo'yish</b>",
+    inTitle: "🚪 <b>O'rniga «Kirish» qo'yish</b>",
+    outAsk: 'Soat nechada chiqdi?',
+    inAsk: 'Soat nechada keldi?',
+    cameAt: 'Kirgan vaqti: {at}',
+    typeTime: 'Tugmani bosing yoki vaqtini yozib yuboring, masalan: <b>20:00</b>',
+    typeOnly: 'Vaqtini yozib yuboring, masalan: <b>20:00</b>',
+    atNow: '✅ Hozir ({time})',
+    atFull: "✅ To'liq {hours} ({time})",
+    atTime: '✅ {time} da chiqdi',
+    badTime: "⚠️ Vaqtni <b>20:00</b> ko'rinishida yozing.",
+    outOfRange: "⚠️ {time} to'g'ri kelmaydi: vaqt {from} dan keyin, {to} gacha bo'lishi kerak.",
+    punchedOut: "✅ «Chiqish» qo'yildi: {time}",
+    punchedIn: "✅ «Kirish» qo'yildi: {time}",
+    punchGone: "ℹ️ Bu yerda qo'yiladigan tugma qolmadi — ma'lumot yangilandi.",
+    allOut: '🚪 Hammaga chiqish ({count})',
+    allTitle: "🚪 <b>Hammaga «Chiqish» qo'yish</b>",
+    allAsk: "Hozir ishda: {count}. Hammasiga «Chiqish» qo'yilsinmi?",
+    allType: "Svet boshqa vaqtda o'chgan bo'lsa — o'sha vaqtni yozib yuboring, masalan: <b>20:00</b>",
+    allLater: 'keyin kelgan — tegilmaydi',
+    allDone: "✅ «Chiqish» qo'yildi: {count} kishi, {time}",
+    allNobody: "ℹ️ «Chiqish» qo'yiladigan odam yo'q.",
     notManager: "Siz bu botga rahbar sifatida ulanmagansiz. Administratordan havola so'rang.",
     noAccess: "Bu ma'lumot sizga ochiq emas yoki endi yo'q. Menyuni qayta oching: /menu",
     badButton: 'Bu tugma eskirgan. Menyuni qayta oching: /menu',
@@ -83,9 +128,8 @@ const TEXT = {
     now: 'сейчас на работе',
     noOut: 'не нажат «Уход»',
     noIn: 'не нажат «Приход»',
-    problemNote:
-      'Время без отметки не посчитано. Администратор должен вписать его вручную в разделе «HR посещаемость».',
-    manualNote: '✍️ — время вписал администратор',
+    problemNote: 'Время без отметки не посчитано — проставьте его кнопкой ниже.',
+    manualNote: '✍️ — время вписано вручную',
     workTime: 'Отработано',
     soFar: 'На данный момент',
     total: 'Итого',
@@ -100,6 +144,51 @@ const TEXT = {
     sum: 'сум',
     hours: 'ч',
     minutes: 'мин',
+    days: 'дн.',
+    settle: '🧾 Расчёт',
+    settleTitle: '🧾 <b>Расчёт</b>',
+    lastSettled: 'Последний расчёт: {at}',
+    firstSettle: 'Учёт начат {at}, расчёта ещё не было',
+    since: 'С тех пор',
+    advances: 'Выдан аванс',
+    toPay: 'К выдаче',
+    overpaid: 'Выдано лишнего',
+    overpaidNote: 'вычтется из следующего расчёта',
+    debt: 'Долг: {sum} — из этой суммы не вычтен',
+    settleProblems: 'Дни без отметки: {days}. Сумма за них посчитана не полностью — сначала проставьте время',
+    settleLive: 'Сейчас на работе — посчитано до {time}, остальное перейдёт в следующий расчёт',
+    settleAsk: 'Эта сумма выдана? После подтверждения счёт начнётся с 0 с этой минуты.',
+    paidCash: '💵 Да, выдано наличными',
+    paidCard: '💳 Да, выдано на карту',
+    no: '⬅️ Нет, назад',
+    settled: '✅ <b>Расчёт произведён: {sum}</b>\nС {time} счёт снова идёт с 0.',
+    settleChanged: '⚠️ Сумма изменилась — проверьте и подтвердите ещё раз.',
+    settleNothing: 'ℹ️ Сейчас выдавать нечего.',
+    settleComment: 'Расчёт — {name} (Telegram)',
+    putOut: '🚪 Поставить уход',
+    putIn: '🚪 Поставить приход',
+    outTitle: '🚪 <b>Поставить «Уход» за сотрудника</b>',
+    inTitle: '🚪 <b>Поставить «Приход» за сотрудника</b>',
+    outAsk: 'Во сколько ушёл?',
+    inAsk: 'Во сколько пришёл?',
+    cameAt: 'Время прихода: {at}',
+    typeTime: 'Нажмите кнопку или напишите время, например: <b>20:00</b>',
+    typeOnly: 'Напишите время, например: <b>20:00</b>',
+    atNow: '✅ Сейчас ({time})',
+    atFull: '✅ Полные {hours} ({time})',
+    atTime: '✅ Ушли в {time}',
+    badTime: '⚠️ Напишите время в виде <b>20:00</b>.',
+    outOfRange: '⚠️ {time} не подходит: время должно быть позже {from} и не позднее {to}.',
+    punchedOut: '✅ «Уход» поставлен: {time}',
+    punchedIn: '✅ «Приход» поставлен: {time}',
+    punchGone: 'ℹ️ Здесь уже нечего проставлять — данные обновлены.',
+    allOut: '🚪 Уход всем ({count})',
+    allTitle: '🚪 <b>Поставить «Уход» всем</b>',
+    allAsk: 'Сейчас на работе: {count}. Поставить «Уход» всем?',
+    allType: 'Если свет отключили в другое время — напишите его, например: <b>20:00</b>',
+    allLater: 'пришёл позже — не изменится',
+    allDone: '✅ «Уход» поставлен: {count} чел., {time}',
+    allNobody: 'ℹ️ Некому ставить «Уход».',
     notManager: 'Вы не подключены к этому боту как руководитель. Попросите ссылку у администратора.',
     noAccess: 'Эти данные вам недоступны или их больше нет. Откройте меню заново: /menu',
     badButton: 'Эта кнопка устарела. Откройте меню заново: /menu',
@@ -108,7 +197,13 @@ const TEXT = {
 
 export type HrMenuDay = 'today' | 'yesterday';
 
-export const menuText = (lang: HrBotLanguage, key: keyof (typeof TEXT)['uz']): string => TEXT[lang][key];
+export function menuText(
+  lang: HrBotLanguage,
+  key: keyof (typeof TEXT)['uz'],
+  params: Record<string, string> = {},
+): string {
+  return TEXT[lang][key].replace(/\{(\w+)\}/g, (match: string, name: string) => params[name] ?? match);
+}
 
 const escapeHtml = (value: string) =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -213,6 +308,109 @@ export function branchDayText(
   ].join('\n');
 }
 
+/** `26.12, 14:35` */
+const moment = (at: Date) => `${displayDate(localDate(at)).slice(0, 5)}, ${clock(at)}`;
+export const clock = (at: Date) => localTime(at).slice(0, 5);
+export const sumText = (lang: HrBotLanguage, value: number) => `${money(value)} ${TEXT[lang].sum}`;
+
+/** `3 kun, 34 soat 20 daqiqa` */
+export const workedText = (lang: HrBotLanguage, { days, seconds }: { days: number; seconds: number }) =>
+  `${days} ${TEXT[lang].days}, ${duration(lang, seconds)}`;
+
+/** Oxirgi hisob-kitobdan beri yig'ilgani va berish kerak bo'lgan summa. */
+function balanceLines(lang: HrBotLanguage, balance: HrBalance): string[] {
+  const t = TEXT[lang];
+  const { since, from, amount, advances, debt } = balance;
+  const earned = amount + advances;
+  return [
+    since
+      ? menuText(lang, 'lastSettled', { at: moment(since) })
+      : menuText(lang, 'firstSettle', { at: displayDate(from) }),
+    ...(balance.days > 0 || earned > 0
+      ? [`⏱ ${t.since}: ${workedText(lang, balance)} — ${sumText(lang, Math.max(0, earned))}`]
+      : []),
+    ...(advances > 0 ? [`➖ ${t.advances}: ${sumText(lang, advances)}`] : []),
+    amount < 0
+      ? `💵 ${t.overpaid}: <b>${sumText(lang, -amount)}</b> (${t.overpaidNote})`
+      : `💵 ${t.toPay}: <b>${sumText(lang, amount)}</b>`,
+    ...(debt > 0 ? [`ℹ️ ${menuText(lang, 'debt', { sum: sumText(lang, debt) })}`] : []),
+  ];
+}
+
+interface PersonView {
+  fullName: string;
+  employeeNo: number;
+  branchName: string;
+}
+const personLines = ({ fullName, employeeNo, branchName }: PersonView) => [
+  `👤 <b>${escapeHtml(fullName)}</b> (№ ${employeeNo})`,
+  `🏢 ${escapeHtml(branchName)}`,
+];
+
+/** «Hisob-kitob» — tasdiqlashdan oldin: nimadan yig'ilgani va nimasi qo'shilmagani. */
+export function settleText(lang: HrBotLanguage, person: PersonView, balance: HrBalance, at: Date): string {
+  const problems = balance.problems.map((date) => displayDate(date).slice(0, 5)).join(', ');
+  return [
+    TEXT[lang].settleTitle,
+    ...personLines(person),
+    '',
+    ...balanceLines(lang, balance),
+    ...(problems ? [`⚠️ ${menuText(lang, 'settleProblems', { days: problems })}`] : []),
+    ...(balance.live ? [`🟢 ${menuText(lang, 'settleLive', { time: clock(at) })}`] : []),
+    '',
+    TEXT[lang].settleAsk,
+  ].join('\n');
+}
+
+/** «Chiqish» / «Kirish» qo'yish — vaqtini so'rash. */
+export function punchText(
+  lang: HrBotLanguage,
+  person: PersonView,
+  date: string,
+  missed: HrMissedPunch,
+  hasButtons: boolean,
+): string {
+  const t = TEXT[lang];
+  const out = isOut(missed);
+  return [
+    out ? t.outTitle : t.inTitle,
+    ...personLines(person),
+    `📅 ${displayDate(date)}`,
+    '',
+    ...(out ? [`🟢 ${menuText(lang, 'cameAt', { at: moment(missed.after) })}`] : []),
+    `<b>${out ? t.outAsk : t.inAsk}</b>`,
+    hasButtons ? t.typeTime : t.typeOnly,
+  ].join('\n');
+}
+
+export const isOut = ({ status }: Pick<HrMissedPunch, 'status'>) =>
+  status === 'checkOut' || status === 'overtimeOut';
+
+export const outOfRangeText = (lang: HrBotLanguage, time: string, { after, before }: HrMissedPunch) =>
+  menuText(lang, 'outOfRange', { time, from: moment(after), to: moment(before) });
+
+/** Hammaga «Chiqish»: kimlar ishda, [at] dan keyin kelgani — tegilmaydi. */
+export function allOutText(
+  lang: HrBotLanguage,
+  branchName: string,
+  people: { fullName: string; cameAt: Date }[],
+  at: Date,
+): string {
+  const t = TEXT[lang];
+  return [
+    t.allTitle,
+    `🏢 ${escapeHtml(branchName)}`,
+    '',
+    menuText(lang, 'allAsk', { count: String(people.length) }),
+    ...people.map(
+      ({ fullName, cameAt }) =>
+        `• ${escapeHtml(shortName(fullName))} — ${moment(cameAt)}${cameAt >= at ? ` (${t.allLater})` : ''}`,
+    ),
+    '',
+    t.allType,
+  ].join('\n');
+}
+
 /** Xodimning bir kuni. [item] kechagi bo'lib, [date] bugun bo'lsa — kecha kelgan, hali ishda. */
 export function staffDayText(
   lang: HrBotLanguage,
@@ -222,11 +420,13 @@ export function staffDayText(
     day: HrMenuDay;
     date: string;
     item: HrDayItem;
+    /** kunlik puli yo'q bo'lsa (qat'iy oylik, stavkasiz) — `null` */
+    balance: HrBalance | null;
   },
   now: Date,
 ): string {
   const t = TEXT[lang];
-  const { item, day, date } = view;
+  const { item, day, date, balance } = view;
   const worked = item.status !== 'leave' && item.segments.length > 0;
   const manual = item.segments.some(({ in: came, out }) => came?.manual || out?.manual);
   return [
@@ -245,6 +445,7 @@ export function staffDayText(
     ...(item.problem ? [`⚠️ ${t.problemNote}`] : []),
     ...(item.date !== date ? [`🌙 ${t.sinceYesterdayNote}`] : []),
     ...(worked && manual ? [t.manualNote] : []),
+    ...(balance ? ['', t.settleTitle, ...balanceLines(lang, balance)] : []),
     '',
     updated(lang, now),
   ].join('\n');
@@ -319,7 +520,7 @@ function payLines(lang: HrBotLanguage, item: HrDayItem): string[] {
   ];
 }
 
-function duration(lang: HrBotLanguage, seconds: number): string {
+export function duration(lang: HrBotLanguage, seconds: number): string {
   const t = TEXT[lang];
   const minutes = Math.floor(seconds / 60);
   const hours = Math.floor(minutes / 60);

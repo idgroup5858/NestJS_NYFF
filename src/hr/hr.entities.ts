@@ -275,7 +275,7 @@ export class HrEvent {
   @Column({ default: false })
   ignored: boolean;
 
-  /** kim qo'lda yozgan yoki hisobdan chiqargan (`users.id`) */
+  /** kim qo'lda yozgan yoki hisobdan chiqargan: `users.id`, HR botidan bo'lsa — `tg:<chat>` */
   @Column({ type: 'varchar', length: ID_LENGTH, nullable: true })
   editedBy: string | null;
 }
@@ -356,9 +356,13 @@ export class HrPayment {
   @Column('bigint', { default: 0, transformer: bigintNumber })
   salarySnapshot: number;
 
-  /** kim kiritgan (`users.id`); filialdan ko'chirilganlarida — `null` */
+  /** kim kiritgan (`users.id`); filialdan ko'chirilgan va HR botidan yozilganlarida — `null` */
   @Column({ type: 'varchar', length: ID_LENGTH, nullable: true })
   createdBy: string | null;
+
+  /** hisob-kitob: shu paytgacha ishlagani yopilgan, keyingisi 0 dan; oddiy to'lovda — `null` */
+  @Column({ type: 'timestamptz', nullable: true })
+  settledAt: Date | null;
 
   @Column({ type: 'timestamptz' })
   createdAt: Date;

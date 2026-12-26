@@ -5,10 +5,10 @@ import { Branch } from '../src/branches/branch.entity';
 import { Setting } from '../src/database/setting.entity';
 import { toDate } from '../src/domain/hr-time';
 import type { HrEventStatus } from '../src/domain/hr-types';
-import { HrBotManager } from '../src/hr-bot/hr-bot.entities';
+import { HrBotManager, HrBotRequest } from '../src/hr-bot/hr-bot.entities';
 import { HrBotService, type HrBotStatus } from '../src/hr-bot/hr-bot.service';
-import { HrEvent, HrLeave, HrPlan, HrStaff } from '../src/hr/hr.entities';
-import { HrService } from '../src/hr/hr.service';
+import { HrEvent, HrLeave, HrPayment, HrPlan, HrStaff } from '../src/hr/hr.entities';
+import { BALANCE_FROM_KEY, HrService } from '../src/hr/hr.service';
 import { TelegramApi, TelegramApiError, type TgUpdate } from '../src/telegram/telegram.api';
 import { seedDemo } from './fixtures/demo';
 import { ADMIN_LOGIN, BRANCH_CHILONZOR as C, BRANCH_YUNUSOBOD as Y } from './fixtures/demo-data';
@@ -171,11 +171,14 @@ describe('HR boti menyusi — rahbarga', () => {
     bot = app.get(HrBotService);
   });
 
+  const countFrom = (date: string) =>
+    ds.manager.upsert(Setting, { key: BALANCE_FROM_KEY, value: date }, ['key']);
   const cleanSettings = () => ds.manager.delete(Setting, { key: Like('telegram_%') });
 
   beforeEach(async () => {
     await seedDemo(app, { activity: false });
     await cleanSettings();
+    await countFrom('2026-12-01');
     names = Object.fromEntries((await ds.manager.find(Branch)).map((branch) => [branch.id, branch.name]));
     // "12 soatlik" — hamma uchun bitta erkin reja
     await ds.manager.insert(HrPlan, {
@@ -218,8 +221,9 @@ describe('HR boti menyusi — rahbarga', () => {
     expect(telegram.labels()).toEqual(expect.arrayContaining([names[C], names[Y]]));
     // menyudan oldin ulangan rahbarda ham buyruqlar chiqadi
     expect(telegram.of('setMyCommands')).toMatchObject([
-      { scope: { type: 'chat', chat_id: BOSS }, commands: [{ command: 'menu' }, { command: 'stop' }] },
+      { scope: { type: 'chat', chat_id: BOSS }, commands: [{ command: 'menu' }] },
     ]);
+    expect(telegram.of('setMyCommands')[0].commands).toHaveLength(1);
 
     await tap(BOSS, names[C]);
     expect(telegram.of('editMessageText')).toMatchObject([
@@ -239,6 +243,7 @@ describe('HR boti menyusi — rahbarga', () => {
       '🟢 Aliyev Xodim · 87 500',
       '✅ Valiyev Xodim · 50 000',
       '▫️ Karimov Xodim',
+      '🚪 Hammaga chiqish (1)',
       '✓ Bugun',
       'Kecha',
       '🔄 Yangilash',
@@ -266,7 +271,7 @@ describe('HR boti menyusi — rahbarga', () => {
     expect(telegram.labels()).toContain('▫️ Karimov Xodim');
     await tap(BOSS, '▫️ Karimov');
     expect(telegram.screen().text).toContain('▫️ Hali kelmagan');
-    expect(telegram.screen().text).not.toContain("so'm");
+    expect(telegram.screen().text).not.toContain('💰');
     await tap(BOSS, '⬅️ Orqaga');
     await tap(BOSS, '⬅️ Filiallar');
     expect(telegram.screen().text).toContain('Filialni tanlang');
@@ -392,7 +397,7 @@ describe('HR boti menyusi — rahbarga', () => {
     const card = telegram.screen().text;
     expect(card).toContain('✅ Keldi: <b>09:00</b> — ketdi: <b>13:00</b>');
     expect(card).toContain('✅ Keldi: <b>14:00</b> ✍️ — ketdi: <b>21:00</b>');
-    expect(card).toContain("✍️ — vaqtni administrator qo'lda yozgan");
+    expect(card).toContain("✍️ — vaqti qo'lda yozilgan");
     expect(card).toContain("💰 Jami: <b>137 500 so'm</b> (11 soat)");
     await tap(MANAGER, 'Bugun');
     expect(telegram.screen().text).toContain('▫️ Hali kelmagan');
@@ -454,11 +459,13 @@ describe('HR boti menyusi — rahbarga', () => {
     ]);
     await tap(MANAGER, '🔴 Aliyev');
     expect(telegram.screen().text).toContain('🔴 Keldi: <b>09:00</b> — «Chiqish» bosilmagan');
-    expect(telegram.screen().text).toContain('administrator panelda');
-    expect(telegram.screen().text).not.toContain("so'm");
+    expect(telegram.screen().text).toContain("vaqtini pastdagi tugma bilan qo'ying");
+    expect(telegram.labels()).toContain("🚪 Chiqish qo'yish");
+    expect(telegram.screen().text).not.toContain('💰');
     await press(MANAGER, `hr:s:${noIn}:y:0`);
     expect(telegram.screen().text).toContain('🔴 «Kirish» bosilmagan — ketdi: <b>20:00</b>');
-    expect(telegram.screen().text).not.toContain("so'm");
+    expect(telegram.labels()).toContain("🚪 Kirish qo'yish");
+    expect(telegram.screen().text).not.toContain('💰');
     await press(MANAGER, `hr:s:${partly}:y:0`);
     expect(telegram.screen().text).toContain('🔴 Keldi: <b>13:00</b> — «Chiqish» bosilmagan');
     expect(telegram.screen().text).toContain("💰 Hisoblangani: <b>50 000 so'm</b> (4 soat)");
@@ -488,7 +495,7 @@ describe('HR boti menyusi — rahbarga', () => {
       '🟢 Oylikchi Xodim',
       '🟢 Stavkasiz Xodim',
       '🌴 Ruxsatli Xodim',
-      '✓ Bugun',
+      '🚪 Hammaga chiqish (2)',
     ]);
     const card = async (id: string, day = 't') => {
       await press(MANAGER, `hr:s:${id}:${day}:0`);
@@ -563,7 +570,7 @@ describe('HR boti menyusi — rahbarga', () => {
     expect(telegram.screen().text).toContain('sahifa: 1/3');
     // ishdagi — birinchi
     expect(rows()[0][0].text).toContain('🟢 Xodim23');
-    expect(rows()).toHaveLength(13);
+    expect(rows()).toHaveLength(14);
     expect(rows()[10].map((button) => button.text)).toEqual(['▶️']);
     await tap(BOSS, '▶️');
     expect(telegram.screen().text).toContain('sahifa: 2/3');
@@ -572,7 +579,7 @@ describe('HR boti menyusi — rahbarga', () => {
     await tap(BOSS, '⬅️ Orqaga');
     expect(telegram.screen().text).toContain('sahifa: 2/3');
     await tap(BOSS, '▶️');
-    expect(rows()).toHaveLength(6);
+    expect(rows()).toHaveLength(7);
     expect(rows()[3].map((button) => button.text)).toEqual(['◀️']);
     // xodimlar kamaydi — oxirgi bor sahifa
     await press(BOSS, `hr:l:${C}:t:99`);
@@ -596,7 +603,7 @@ describe('HR boti menyusi — rahbarga', () => {
     // tugma — oddiy matn, uzun ism qisqaradi
     expect(telegram.labels()[0]).toBe('🟢 <b>Ali & Co Xodim Juda uz… · 87 500');
     expect(telegram.of('setMyCommands').at(-1)).toMatchObject({
-      commands: [{ description: 'Кто на работе и расчёт за сегодня' }, {}],
+      commands: [{ description: 'Кто на работе, суммы и расчёт' }],
     });
     await tap(MANAGER, '🟢');
     expect(telegram.screen().text).toContain('👤 <b>&lt;b&gt;Ali &amp; Co Xodim');
@@ -638,6 +645,326 @@ describe('HR boti menyusi — rahbarga', () => {
     // javobning o'zi yetmasa ham bot to'xtamaydi
     telegram.errors = { answerCallbackQuery: new TelegramApiError(400, 'query is too old') };
     await press(MANAGER, 'hr:b');
+  });
+
+  // ───────────────────────── hisob-kitob ─────────────────────────
+
+  const payments = () => ds.manager.find(HrPayment, { order: { date: 'ASC', id: 'ASC' } });
+  const month = async (id: string, value = '2026-12') =>
+    (await app.get(HrService).staffMonth(id, value, NOW)) as { toPay: number; paid: number };
+
+  it("hisob-kitob: 3 kunlik pul beriladi, hisob shu daqiqadan 0 dan; to'lov panelda, o'chirilsa — qaytadi", async () => {
+    await link(MANAGER, C);
+    const ali = await person(1, 'Aliyev');
+    for (const [date, out] of [
+      ['2026-12-23', '21:00'],
+      [YESTERDAY, '20:00'],
+    ]) {
+      await event(ali, date, '09:00');
+      await event(ali, date, out, 'checkOut');
+    }
+    await event(ali, TODAY, '09:00');
+    const addPayment = (amount: number, type: string) =>
+      http()
+        .post('/api/hr-admin/payments')
+        .set(auth)
+        .send({ staffId: ali, type, amount, method: 'cash', date: TODAY, time: '10:00' })
+        .expect(201);
+    await addPayment(50_000, 'advance');
+    await addPayment(30_000, 'debt');
+    // API haqiqiy soat bilan yozadi, bu yerda "hozir" — [NOW]
+    await ds.manager.update(HrPayment, { staffId: ali }, { createdAt: toDate(TODAY, '10:00') });
+
+    // 150 000 + 137 500 + 87 500 (hozirgacha) − 50 000 avans
+    await press(MANAGER, `hr:s:${ali}:t:0`);
+    const card = telegram.screen().text;
+    expect(card).toContain('Hisob 01.12.2026 dan boshlangan');
+    expect(card).toContain("⏱ Shundan beri: 3 kun, 30 soat — 375 000 so'm\n➖ Avans berilgan: 50 000 so'm");
+    expect(card).toContain("💵 Berish kerak: <b>325 000 so'm</b>\nℹ️ Qarzi: 30 000 so'm");
+    await tap(MANAGER, "🧾 Hisob-kitob · 325 000 so'm");
+    expect(telegram.screen().text).toContain('Shu summa berildimi?');
+    expect(telegram.screen().text).toContain('🟢 Hozir ishda — 16:00 gacha hisoblandi');
+    expect(telegram.screen().text).not.toContain('⚠️');
+    expect(telegram.labels()).toEqual(['💵 Ha, naqd berildi', '💳 Ha, kartaga berildi', "⬅️ Yo'q, orqaga"]);
+    for (const { callback_data } of telegram.screen().reply_markup.inline_keyboard.flat())
+      expect(Buffer.byteLength(callback_data)).toBeLessThanOrEqual(64);
+    const confirm = telegram.screen().reply_markup.inline_keyboard[0][0].callback_data;
+    // "yo'q" — hech narsa yozilmaydi
+    await tap(MANAGER, "⬅️ Yo'q");
+    expect(await payments()).toHaveLength(2);
+
+    // rahbar pulni sanab, 3 daqiqadan keyin tasdiqladi: ko'rgan summasi yoziladi, 3 daqiqalik ish keyingi hisobda
+    await press(MANAGER, confirm, toDate(TODAY, '16:03'));
+    expect(telegram.screen().text).toContain(
+      "✅ <b>Hisob-kitob qilindi: 325 000 so'm</b>\nHisob 16:00 dan yana 0 dan",
+    );
+    expect(telegram.screen().text).toContain('Oxirgi hisob-kitob: 25.12, 16:00');
+    expect(telegram.screen().text).toContain("💵 Berish kerak: <b>625 so'm</b>");
+    const [paid] = (await payments()).filter((payment) => payment.settledAt);
+    expect(paid).toMatchObject({
+      staffId: ali,
+      type: 'salary',
+      amount: 325_000,
+      method: 'cash',
+      date: TODAY,
+      time: '16:00:00',
+      comment: 'Hisob-kitob — Ali (Telegram)',
+      createdBy: null,
+      settledAt: NOW,
+    });
+    // xodimning o'ziga va rahbarlarga xabar
+    const notices = await ds.manager.find(HrBotRequest, { where: { kind: 'notice' }, order: { id: 'ASC' } });
+    const notice = notices.at(-1)!;
+    expect(notice.managers).toBe(true);
+    expect(JSON.stringify(notice)).toContain('Hisob-kitob qilindi');
+    expect(JSON.stringify(notice)).toContain('3 kun, 30 soat');
+
+    // ikkinchi marta bosilsa — yana yozilmaydi, summa qaytadan so'raladi
+    await press(MANAGER, confirm, toDate(TODAY, '16:04'));
+    expect(telegram.screen().text).toContain("⚠️ Summa o'zgardi");
+    expect(await payments()).toHaveLength(3);
+
+    // smena oxirigacha: 16:00 dan 21:00 gacha — 5 soat
+    await event(ali, TODAY, '21:00', 'checkOut');
+    await press(MANAGER, `hr:s:${ali}:t:0`, toDate(TODAY, '22:00'));
+    expect(telegram.screen().text).toContain("⏱ Shundan beri: 1 kun, 5 soat — 62 500 so'm");
+    expect(telegram.screen().text).toContain("💰 Jami: <b>150 000 so'm</b> (12 soat)");
+    // admin panelda ham shuncha qolgan
+    expect(await month(ali)).toMatchObject({ toPay: 62_500, paid: 375_000 });
+
+    // xato bosilgan — paneldan o'chiriladi, summa qaytadi
+    await http().delete(`/api/hr-admin/payments/${paid.id}`).set(auth).expect(204);
+    await press(MANAGER, `hr:s:${ali}:t:0`, toDate(TODAY, '22:00'));
+    expect(telegram.screen().text).toContain('hali hisob-kitob qilinmagan');
+    expect(telegram.screen().text).toContain("💵 Berish kerak: <b>387 500 so'm</b>");
+  });
+
+  it("hisob-kitob: smena o'rtasida qilinsa panelda «ortiqcha» emas; eskirgan va soxta tasdiq yozilmaydi", async () => {
+    await link(MANAGER, C);
+    const ali = await person(1, 'Aliyev');
+    const foreign = await person(2, 'Begona', { branchId: Y });
+    const fixed = await person(3, 'Oylikchi', { salary: 5_000_000, planId: null });
+    await event(ali, TODAY, '09:00');
+    await event(foreign, TODAY, '09:00');
+    await event(fixed, TODAY, '09:00');
+    await press(MANAGER, `hr:p:${ali}:t:0`);
+    const confirm = telegram.screen().reply_markup.inline_keyboard[1][0].callback_data;
+    const [, time, sum] = confirm.split(':').at(-1)!.split('.');
+    const forged = (id: string, arg: string) => press(MANAGER, `hr:p:${id}:t:0:${arg}`);
+    // 10 daqiqadan eski, kelajakdagi, boshqa summa, noma'lum usul, buzuq
+    await press(MANAGER, confirm, toDate(TODAY, '16:11'));
+    expect(telegram.screen().text).toContain("⚠️ Summa o'zgardi");
+    await press(MANAGER, confirm, toDate(TODAY, '15:59'));
+    for (const arg of [`c.${time}.zzz`, `x.${time}.${sum}`, 'c', '...', `c.${time}.0`, 'constructor.1.1'])
+      await forged(ali, arg);
+    await forged(foreign, `c.${time}.${sum}`);
+    expect(alert()).toContain('ochiq emas');
+    await forged(fixed, `c.${time}.${sum}`);
+    expect(telegram.screen().text).toContain("summa yo'q");
+    expect(telegram.labels().join()).not.toContain('Hisob-kitob');
+    expect(await payments()).toEqual([]);
+
+    // ikki rahbar bir vaqtda bossa — bitta to'lov
+    await Promise.all([press(MANAGER, confirm), press(MANAGER, confirm)]);
+    expect(await payments()).toMatchObject([{ amount: 87_500, method: 'card' }]);
+    await press(MANAGER, `hr:s:${ali}:t:0`);
+    expect(telegram.screen().text).toContain("💵 Berish kerak: <b>0 so'm</b>");
+    expect(telegram.labels().join()).not.toContain('Hisob-kitob');
+    expect((await month(ali)).toPay).toBe(0);
+    // «Chiqish» ertaroq qo'yildi (15:00) — ortiqcha berilgani keyingi hisobdan ayriladi
+    await event(ali, TODAY, '15:00', 'checkOut', { manual: true });
+    await press(MANAGER, `hr:s:${ali}:t:0`);
+    expect(telegram.screen().text).toContain(
+      "💵 Ortiqcha berilgan: <b>12 500 so'm</b> (keyingi hisobdan ayriladi)",
+    );
+    expect((await month(ali)).toPay).toBe(-12_500);
+  });
+
+  it("hisob-kitob: oy almashganda har oyga o'ziniki, hisob boshlanishidan oldingi kunlar kirmaydi", async () => {
+    await countFrom('2026-12-30');
+    await link(MANAGER, C);
+    const ali = await person(1, 'Aliyev');
+    for (const date of ['2026-12-29', '2026-12-30']) {
+      await event(ali, date, '09:00');
+      await event(ali, date, '21:00', 'checkOut');
+    }
+    // yangi yil kechasi: 20:00 → 08:00, puli dekabrda
+    await event(ali, '2026-12-31', '20:00');
+    await event(ali, '2027-01-01', '08:00', 'checkOut');
+    await event(ali, '2027-01-01', '20:00');
+    await event(ali, '2027-01-02', '08:00', 'checkOut');
+    // tugmasi bosilmagan kun — ogohlantiriladi
+    await event(ali, '2027-01-02', '19:00');
+    const now = toDate('2027-01-03', '12:00');
+    await press(MANAGER, `hr:p:${ali}:t:0`, now);
+    expect(telegram.screen().text).toContain("3 kun, 36 soat — 450 000 so'm");
+    expect(telegram.screen().text).toContain('⚠️ Tugma bosilmagan kunlar: 02.01.');
+    await tap(MANAGER, '💵', now);
+    expect(await payments()).toMatchObject([
+      { amount: 300_000, date: '2026-12-31', time: '23:59:59', settledAt: now },
+      { amount: 150_000, date: '2027-01-03', time: '12:00:00', settledAt: now },
+    ]);
+    // yopilgan davrdagi kun keyin to'g'rilansa — puli yo'qolmaydi, keyingi hisobda
+    await event(ali, '2027-01-03', '07:00', 'checkOut', { manual: true });
+    await press(MANAGER, `hr:s:${ali}:t:0`, now);
+    expect(telegram.screen().text).toContain("💵 Berish kerak: <b>150 000 so'm</b>");
+  });
+
+  it('filial tozalansa (qayta ulash) botdan qilingan hisob-kitob o‘chib ketmaydi', async () => {
+    await link(MANAGER, C);
+    const ali = await person(1, 'Aliyev');
+    await event(ali, YESTERDAY, '09:00');
+    await event(ali, YESTERDAY, '21:00', 'checkOut');
+    await press(MANAGER, `hr:p:${ali}:t:0`);
+    await tap(MANAGER, '💵');
+    const { body } = await http().post(`/api/hr-admin/branches/${C}/reset`).set(auth);
+    expect(body.code ?? body.message).toContain('in_use');
+    expect(await payments()).toHaveLength(1);
+  });
+
+  // ───────────────────────── o'rniga «Chiqish» / «Kirish» ─────────────────────────
+
+  const events = (staff: string) =>
+    ds.manager.find(HrEvent, { where: { staffId: staff }, order: { occurredAt: 'ASC' } });
+
+  it("svet o'chdi: o'rniga «Chiqish» — hozir, to'liq 12 soat yoki yozilgan vaqtda", async () => {
+    await link(MANAGER, C);
+    const ali = await person(1, 'Aliyev');
+    const vali = await person(2, 'Valiyev');
+    const sami = await person(3, 'Samiyev');
+    for (const id of [ali, vali, sami]) await event(id, TODAY, '09:00');
+    const night = toDate(TODAY, '21:30');
+
+    // 12 soat hali to'lmagan — faqat «Hozir»
+    await press(MANAGER, `hr:o:${ali}:t:0`);
+    expect(telegram.labels()).toEqual(['✅ Hozir (16:00)', '⬅️ Orqaga']);
+    expect(telegram.screen().text).toContain('Kirgan vaqti: 25.12, 09:00');
+    await tap(MANAGER, '✅ Hozir');
+    expect(telegram.screen().text).toContain("✅ «Chiqish» qo'yildi: 16:00");
+    expect(telegram.screen().text).toContain('✅ Keldi: <b>09:00</b> — ketdi: <b>16:00</b> ✍️');
+    expect(telegram.labels().join()).not.toContain('🚪');
+    expect((await events(ali)).at(-1)).toMatchObject({
+      status: 'checkOut',
+      time: '16:00:00',
+      manual: true,
+      editedBy: `tg:${MANAGER}`,
+    });
+
+    await press(MANAGER, `hr:s:${vali}:t:0`, night);
+    await tap(MANAGER, '🚪 Chiqish', night);
+    expect(telegram.labels()).toEqual(['✅ Hozir (21:30)', "✅ To'liq 12 soat (21:00)", '⬅️ Orqaga']);
+    const full = telegram.screen().reply_markup.inline_keyboard[1][0].callback_data;
+    await press(MANAGER, full, night);
+    expect(telegram.screen().text).toContain("💰 Jami: <b>150 000 so'm</b> (12 soat)");
+    // ikkinchi marta — yozilmaydi
+    await press(MANAGER, full, night);
+    expect(telegram.screen().text).toContain('tugma qolmadi');
+    expect(await events(vali)).toHaveLength(2);
+
+    // vaqtni yozib yuborish: xato, oraliqdan tashqari, to'g'ri
+    await press(MANAGER, `hr:o:${sami}:t:0`, night);
+    await say(MANAGER, '25:00', night);
+    expect(telegram.screen().text).toContain("ko'rinishida yozing");
+    await say(MANAGER, '08:00', night);
+    expect(telegram.screen().text).toContain(
+      "08:00 to'g'ri kelmaydi: vaqt 25.12, 09:00 dan keyin, 25.12, 21:30 gacha",
+    );
+    await say(MANAGER, '20.00', night);
+    expect(telegram.screen().text).toContain("✅ «Chiqish» qo'yildi: 20:00");
+    expect(telegram.screen().text).toContain("<b>137 500 so'm</b> (11 soat)");
+    // endi oddiy yozuv — menyu
+    await say(MANAGER, '20:00', night);
+    expect(telegram.screen().text).toContain(`🏢 <b>${names[C]}</b>`);
+    expect(await events(sami)).toHaveLength(2);
+  });
+
+  it('kechagi va tungi smenaga «Chiqish», kelganini bosmaganga «Kirish»', async () => {
+    await link(MANAGER, C);
+    const forgot = await person(1, 'Aliyev');
+    const night = await person(2, 'Tungi');
+    const noIn = await person(3, 'Karimov');
+    const morning = await person(4, 'Botirov');
+    await person(5, 'Yangi', { addedAt: TODAY });
+    await event(forgot, YESTERDAY, '09:00');
+    await event(forgot, TODAY, '09:00');
+    await event(night, YESTERDAY, '20:00');
+    await event(noIn, YESTERDAY, '20:00', 'checkOut');
+
+    await press(MANAGER, `hr:o:${forgot}:y:0`);
+    // hozir ishda emas — «Hozir» yo'q
+    expect(telegram.labels()).toEqual(["✅ To'liq 12 soat (21:00)", '⬅️ Orqaga']);
+    await say(MANAGER, '19:30');
+    expect(telegram.screen().text).toContain("<b>131 250 so'm</b> (10 soat 30 daqiqa)");
+    // bugungisiga tegilmadi
+    await press(MANAGER, `hr:s:${forgot}:t:0`);
+    expect(telegram.screen().text).toContain('🟢 Keldi: <b>09:00</b> — hozir ishda');
+
+    // tungi: 08:00 yozilsa — bugungi sana, puli kechagi kunda
+    await press(MANAGER, `hr:o:${night}:y:0`);
+    await say(MANAGER, '7');
+    expect(telegram.screen().text).toContain('ketdi: <b>07:00</b> (25.12) ✍️');
+    expect(telegram.screen().text).toContain("<b>137 500 so'm</b> (11 soat)");
+
+    await press(MANAGER, `hr:s:${noIn}:y:0`);
+    await tap(MANAGER, '🚪 Kirish');
+    expect(telegram.labels()).toEqual(['⬅️ Orqaga']);
+    await say(MANAGER, '21:00'); // chiqishidan 23 soat oldin bo'lardi
+    expect(telegram.screen().text).toContain("to'g'ri kelmaydi");
+    await say(MANAGER, '10:00');
+    expect(telegram.screen().text).toContain("✅ «Kirish» qo'yildi: 10:00");
+    expect(telegram.screen().text).toContain("<b>125 000 so'm</b> (10 soat)");
+
+    // ertalab svet yo'q edi
+    await press(MANAGER, `hr:s:${morning}:t:0`);
+    await tap(MANAGER, '🚪 Kirish');
+    expect(telegram.labels()).toEqual(['✅ Hozir (16:00)', '⬅️ Orqaga']);
+    await say(MANAGER, '09:00');
+    expect(telegram.screen().text).toContain('🟢 Keldi: <b>09:00</b> ✍️ — hozir ishda');
+    expect(telegram.screen().text).toContain("💰 Hozirgacha: <b>87 500 so'm</b>");
+    // qo'shilmasidan oldingi kun
+    await press(MANAGER, `hr:s:${staffId(5)}:y:0`);
+    expect(telegram.labels().join()).not.toContain('🚪');
+  });
+
+  it("svet o'chdi: hammaga birdan «Chiqish»; keyin kelgan va boshqa filialga tegilmaydi", async () => {
+    await link(MANAGER, C);
+    const ali = await person(1, 'Aliyev');
+    const night = await person(2, 'Tungi');
+    const late = await person(3, 'Kechki');
+    const gone = await person(4, 'Ketgan');
+    const foreign = await person(5, 'Begona', { branchId: Y });
+    const now = toDate(TODAY, '11:00');
+    await event(ali, TODAY, '08:00');
+    await event(foreign, TODAY, '08:00');
+    await event(night, YESTERDAY, '22:00');
+    await event(late, TODAY, '10:30');
+    await event(gone, TODAY, '07:00');
+    await event(gone, TODAY, '09:00', 'checkOut');
+
+    await press(MANAGER, `hr:l:${C}:t:0`, now);
+    await tap(MANAGER, '🚪 Hammaga chiqish (3)', now);
+    expect(telegram.screen().text).toContain('Hozir ishda: 3');
+    expect(telegram.labels()).toEqual(['✅ Hozir (11:00)', '⬅️ Orqaga']);
+    await say(MANAGER, '10:00', now);
+    expect(telegram.screen().text).toContain('• Kechki Xodim — 25.12, 10:30 (keyin kelgan — tegilmaydi)');
+    expect(telegram.screen().text).toContain('• Tungi Xodim — 24.12, 22:00\n');
+    // yozishning o'zi hali hech kimni yopmaydi
+    expect(await ds.manager.countBy(HrEvent, { manual: true })).toBe(0);
+    await tap(MANAGER, '✅ 10:00 da chiqdi', now);
+    expect(telegram.screen().text).toContain("✅ «Chiqish» qo'yildi: 2 kishi, 10:00");
+    expect(telegram.labels()).toContain('🚪 Hammaga chiqish (1)');
+    const put = await ds.manager.find(HrEvent, { where: { manual: true }, order: { staffId: 'ASC' } });
+    expect(put).toMatchObject([
+      { staffId: ali, time: '10:00:00', status: 'checkOut' },
+      { staffId: night, time: '10:00:00', status: 'checkOut' },
+    ]);
+    expect(await events(foreign)).toHaveLength(1);
+    await press(MANAGER, `hr:a:${Y}:t:0`, now);
+    expect(alert()).toContain('ochiq emas');
+    // hech kim qolmasa
+    await event(late, TODAY, '10:50', 'checkOut');
+    await press(MANAGER, `hr:a:${C}:t:0`, now);
+    expect(telegram.screen().text).toContain("odam yo'q");
   });
 
   it("ulanganda menyu haqida aytiladi va buyruqlar qo'yiladi, uzilganda olib tashlanadi; guruhda — yo'q", async () => {

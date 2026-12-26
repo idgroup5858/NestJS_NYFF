@@ -169,6 +169,7 @@ export class HrSyncService {
               salarySnapshot,
               createdBy: null,
               createdAt: new Date(createdAt),
+              settledAt: null,
             };
           },
         ),
@@ -194,7 +195,11 @@ export class HrSyncService {
       const link = await lockLink(em, branchId);
       const createdAt = MoreThan(link.importedAt ?? new Date(0));
       const entered =
-        (await em.existsBy(HrPayment, { staff: { branchId }, createdBy: Not(IsNull()) })) ||
+        (await em.existsBy(HrPayment, [
+          { staff: { branchId }, createdBy: Not(IsNull()) },
+          // HR botidan qilingan hisob-kitob
+          { staff: { branchId }, settledAt: Not(IsNull()) },
+        ])) ||
         (await em.existsBy(HrLeave, { staff: { branchId }, createdAt })) ||
         (await em.existsBy(HrPlan, { branchId, createdAt })) ||
         (await em.existsBy(HrEvent, [

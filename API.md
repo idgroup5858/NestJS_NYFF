@@ -1936,8 +1936,22 @@ bossa: filial → xodimlar (🔴 tugma bosilmagan, 🟢 hozir ishda, ✅ ketgan,
 kelgan-ketgan vaqti, ishlagan soati va puli — ishda bo'lsa shu daqiqagacha, 12 soatdan ortig'i «pulga qo'shilmagan» deb, tugma
 bosilmagan bo'lsa summa o'rniga «Chiqish bosilmagan». «Bugun» / «Kecha» almashtiriladi, o'sha xabarning o'zi yangilanadi. Bitta filialga ulangan rahbar to'g'ri xodimlarga
 o'tadi. Ruxsat **har bosishda** qayta tekshiriladi (`hr_bot_managers`): boshqa filial yoki uzilgan rahbar hech narsa ko'rmaydi;
-guruhlarda menyu ham, summa ham yo'q. Tugma ma'lumoti: `hr:b`, `hr:l:<filial>:<t|y>:<sahifa>`, `hr:s:<xodim>:<t|y>:<sahifa>`.
-Summalar — `HrService` dan ([16](#16-hr-davomat)), admin paneldagi bilan bir xil.
+guruhlarda menyu ham, summa ham yo'q. Tugma ma'lumoti (64 baytgacha): `hr:b`, `hr:<l|a>:<filial>:<t|y>:<sahifa>` (xodimlar,
+hammaga «Chiqish»), `hr:<s|p|o>:<xodim>:<t|y>:<sahifa>` (kuni, hisob-kitob, tugma qo'yish), tasdiqda oxirida `:<arg>`.
+Summalar — `HrService` dan ([16](#16-hr-davomat)), admin paneldagi bilan bir xil. Buyruqlar ro'yxatida faqat `/menu`; `/stop`
+(obunani bekor qilish) 2026-12-26 dan u yerda ko'rinmaydi, lekin yozilsa ishlaydi.
+
+**Hisob-kitob** (2026-12-26). Xodim oynasida «Oxirgi hisob-kitob … · Shundan beri … · Berish kerak …» va «🧾 Hisob-kitob ·
+summa» tugmasi. Rahbar pulni berib, «Ha, naqd berildi» yoki «Ha, kartaga berildi» ni bosadi — `salary` turidagi to'lov yoziladi
+va hisob o'sha daqiqadan yana 0 dan boshlanadi; ishda turganniki ham (kun puli bo'linadi, 12 soatlik chegara buzilmaydi).
+Hamma ulangan rahbar qila oladi — har kim o'z filialida. Tasdiq 10 daqiqa amal qiladi; orada summa o'zgarsa (ikkinchi marta
+bosildi, boshqa rahbar berib qo'ydi, o'tish yoki avans keldi) hech narsa yozilmaydi, yangi summa ko'rsatiladi. Xodimga va
+rahbarlarga xabar boradi. Xato qilingani admin panelda to'lovni o'chirish bilan qaytariladi.
+
+**Bosilmagan tugmani qo'yish** (2026-12-26, svet o'chsa). Xodim oynasida — hozir ishda bo'lsa yoki kuni qizil bo'lsa:
+«Chiqish» (yoki yetishmayotgani «Kirish» bo'lsa — o'sha): hozirgi vaqt, to'liq 12 soat to'ladigan vaqt (agar u o'tgan
+bo'lsa) yoki yozib yuborilgan soat (`20:00`, `2000`, `20`; 15 daqiqa kutiladi). Filial oynasida «Hammaga chiqish» — hozir
+ishda turganlarning hammasiga bitta vaqtda. O'tish `manual: true`, `hr_events.editedBy` = `tg:<chatId>`.
 
 Filial (`X-Hr-Key`, har 5 soniyada): `POST /hr/bot/sync { done: number[], revision?: string }` →
 `{ revision, config?, requests }`. `config` — faqat o'zgarganda: `{ bot: { token, username } | null, language, eventMode,
@@ -1983,6 +1997,17 @@ keyin bosilgan «Chiqish» unga ulanmaydi. Bunday kun — `problem`: `noOut` («
 qismiga pul yo'q, admin vaqtini qo'lda yozadi (`POST …/events`). Faqat oxirgi «Kirish» yopiladi. O'sha tugma 10 daqiqa ichida
 yana bosilsa — takror, hisobga olinmaydi. Kunlik ruxsatda yoki dam olish kuni kelgani ham hisobga kirmaydi («Chiqish» i bilan
 birga), lekin oldingi yopilmagan smena undan keyin yopilmaydi.
+
+**Ortiqcha «Chiqish»** (2026-12-26) — kunni qizil qilmaydi va hisobga ta'sir qilmaydi: (1) smenani rahbar qo'lda yopgan, xodim
+keyin o'zi ham bosgan (o'sha smena muddati ichida) yoki terminaldagisi kechikib kelgan (qo'lda yozilganidan 3 soatdan kam
+oldin); (2) «Kirish» o'rniga adashib bosilib, 10 daqiqa ichida «Kirish» bosilgan. Ertasiga faqat «Kirish» bosiladi.
+
+**Hisob-kitob qoldig'i** (2026-12-26). «Berish kerak» = `hr_balance_from` sozlamasidagi kundan beri ishlagani (hozir ishda
+bo'lsa shu daqiqagacha) − o'sha kundan berilgan `advance` va `salary`. Sozlamani migratsiya o'rnatilgan kun qilib yozadi:
+undan oldingi kunlar hisobga kirmaydi. Alohida «0 qilindi» holati yo'q — hisob-kitob oddiy to'lov (`hr_payments.settledAt` —
+qaysi daqiqagacha hisoblangani), shuning uchun keyin tuzatilgan kunning farqi navbatdagi hisobga o'zi qo'shiladi. Hisob oy
+almashganda qilinsa, to'lov oylarga bo'linadi: o'tgan oyniki o'sha oyning oxirgi kuni bilan yoziladi. Qarz ayrilmaydi, faqat
+eslatiladi. Qat'iy oylikdagi (rejasiz) xodimda hisob-kitob yo'q.
 
 **Erkin reja** — hamma kun ish kuni va kelish vaqti tekshirilmaydi (`checkPenalty: false`, `workDays` — 7 ta): ishlamagan kun
 `absent` emas, `notWorked`.
@@ -2093,7 +2118,7 @@ interface HrMonthRow {
   paid: number       // shu oy avans + oylik
   bonus: number      // shu oy (oylikdan ayrilmaydi, qo'shilmaydi)
   debtTotal: number  // hamma vaqtdagi qarzlar
-  toPay: number      // salary.total − paid; manfiy — ortiqcha berilgan
+  toPay: number      // salary.total − paid; manfiy — ortiqcha berilgan (hozir ishda turganning smena o'rtasida olgani — 0)
 }
 interface HrMonth { month: string; days: DateKey[]; items: HrMonthRow[] }  // faol + shu oyda / keyin bo'shatilganlar; fullName bo'yicha
 interface HrMark { date: DateKey; time: string; status: HrEventStatus; label: string | null; manual: boolean /* admin yozgan */ }
@@ -2134,7 +2159,7 @@ interface HrEventRow { staffId: ID; branchId: ID; employeeNo: number; fullName: 
 | So'rov | Javob |
 |---|---|
 | `GET /hr-admin/branches` | `HrBranchLink[]` (faol filiallar) |
-| `POST /hr-admin/branches/:id/reset` (204) | filialning HR davomatdagi hamma ma'lumoti o'chadi, HR dasturi uni boshidan yuboradi; admin panelda to'lov, ruxsat, filial rejasi yoki qo'lda tuzatilgan o'tish bo'lsa — `in_use` |
+| `POST /hr-admin/branches/:id/reset` (204) | filialning HR davomatdagi hamma ma'lumoti o'chadi, HR dasturi uni boshidan yuboradi; admin panelda to'lov, ruxsat, filial rejasi yoki qo'lda tuzatilgan o'tish (botdan qilingan hisob-kitob va qo'yilgan tugma ham) bo'lsa — `in_use` |
 | `GET /hr-admin/today?branchId=&date=` | `HrToday` (`date` — standart bugun) |
 | `GET /hr-admin/month?month=&branchId=` | `HrMonth` (sahifalanmaydi; qidiruv va sahifalash — ekranda) |
 | `GET /hr-admin/staff?branchId=&status=` | `HrStaff[]` (`status` — standart `active`) |

@@ -35,6 +35,7 @@ import { TelegramStockBot1793970000000 } from './1793970000000-TelegramStockBot'
 import { HrBot1797960000000 } from './1797960000000-HrBot';
 import { HrDavomat1797970000000 } from './1797970000000-HrDavomat';
 import { HrPayroll1798208479732 } from './1798208479732-HrPayroll';
+import { HrSettlement1798268400000 } from './1798268400000-HrSettlement';
 
 /** Barcha migratsiyalar tartib bilan. Yangisi `npm run migration:generate -- src/database/migrations/<Nom>` dan keyin shu yerga. */
 export const MIGRATIONS: Function[] = [
@@ -75,4 +76,5 @@ export const MIGRATIONS: Function[] = [
   HrBot1797960000000,
   HrDavomat1797970000000,
   HrPayroll1798208479732,
+  HrSettlement1798268400000,
 ];

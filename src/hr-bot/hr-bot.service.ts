@@ -104,6 +104,8 @@ export interface HrBotScreen {
 export interface HrBotMenuSource {
   /** `null` — bu chat rahbarniki emas */
   open(chatId: string, language: HrBotLanguage, now: Date): Promise<HrBotScreen | null>;
+  /** Rahbar vaqt yozdi (`20:00`); hech narsa so'ralmagan bo'lsa — `null` */
+  type(chatId: string, text: string, language: HrBotLanguage, now: Date): Promise<HrBotScreen | null>;
   /** Tugma bosildi: yangi ko'rinish yoki rad javobi (matn) */
   press(chatId: string, data: string, language: HrBotLanguage, now: Date): Promise<HrBotScreen | string>;
 }
@@ -168,7 +170,10 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
 
   async onApplicationBootstrap(): Promise<void> {
     const token = await this.setting(KEYS.token);
-    if (token) this.startPolling(token);
+    if (!token) return;
+    this.startPolling(token);
+    // yangi versiyada buyruqlar o'zgargan bo'lishi mumkin — rahbar `/menu` bosishini kutmasdan yangilanadi
+    if (process.env.TELEGRAM !== 'off') void this.refreshCommands(token);
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -379,7 +384,7 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
     const start = START.exec(text);
     // guruhda begona suhbatga aralashilmaydi — faqat havola kodi bilan `/start`
     if (!start?.[1]) {
-      if (message.chat.type === 'private') await this.openMenu(token, chatId, now);
+      if (message.chat.type === 'private') await this.openMenu(token, chatId, text, now);
       return;
     }
     const manager = MANAGER_CODE.exec(start[1]);
@@ -521,11 +526,13 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
 
   // ───────────────────────── rahbar menyusi ─────────────────────────
 
-  /** Shaxsiy chatda oddiy xabar: rahbarga — menyu, boshqalarga — yordam matni. */
-  private async openMenu(token: string, chatId: string, now: Date): Promise<void> {
+  /** Shaxsiy chatda oddiy xabar: rahbarga — menyu (vaqt so'ralgan bo'lsa — o'shaning javobi), boshqalarga — yordam matni. */
+  private async openMenu(token: string, chatId: string, text: string, now: Date): Promise<void> {
     try {
       const { language } = await this.options();
-      const screen = await this.menu?.open(chatId, language, now);
+      const screen =
+        (await this.menu?.type(chatId, text, language, now)) ??
+        (await this.menu?.open(chatId, language, now));
       if (!screen) return void (await this.reply(token, chatId, 'help'));
       await this.show(token, chatId, screen);
       // menyudan oldin ulangan yoki bot tili o'zgargan rahbarda ham buyruqlar to'g'ri tursin
@@ -591,14 +598,27 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
       else
         await this.api.call(token, 'setMyCommands', {
           scope,
-          commands: [
-            { command: 'menu', description: hrBotText(language, 'menuCommand') },
-            { command: 'stop', description: hrBotText(language, 'stopCommand') },
-          ],
+          // `/stop` menyuda yo'q (2026-12-26): rahbar adashib bosib uzilib qolmasin — yozilsa, ishlayveradi
+          commands: [{ command: 'menu', description: hrBotText(language, 'menuCommand') }],
         });
     } catch (error) {
       this.logger.warn(`buyruqlar ${chatId}: ${(error as Error).message}`);
     }
+  }
+
+  private async refreshCommands(token: string): Promise<void> {
+    try {
+      const { language } = await this.options();
+      for (const chatId of await this.privateChats()) await this.setCommands(token, chatId, language);
+    } catch (error) {
+      this.logger.warn(`buyruqlar: ${(error as Error).message}`);
+    }
+  }
+
+  /** Rahbarlarning shaxsiy chatlari (guruh raqami manfiy — unda buyruqlar qo'yilmagan). */
+  private async privateChats(): Promise<string[]> {
+    const managers = await this.dataSource.manager.find(HrBotManager, { select: { id: true, chatId: true } });
+    return [...new Set(managers.map((manager) => manager.chatId))].filter((id) => !id.startsWith('-'));
   }
 
   /**
@@ -608,9 +628,7 @@ export class HrBotService implements OnApplicationBootstrap, OnApplicationShutdo
   private async clearManagerCommands(): Promise<void> {
     const token = await this.setting(KEYS.token);
     if (!token) return;
-    const managers = await this.dataSource.manager.find(HrBotManager, { select: { id: true, chatId: true } });
-    for (const chatId of new Set(managers.map((manager) => manager.chatId)))
-      if (!chatId.startsWith('-')) void this.setCommands(token, chatId, null);
+    for (const chatId of await this.privateChats()) void this.setCommands(token, chatId, null);
   }
 
   // ───────────────────────── polling ─────────────────────────

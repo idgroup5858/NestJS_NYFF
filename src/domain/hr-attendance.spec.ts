@@ -566,6 +566,67 @@ describe('calculate — kunlik pul va bosilmagan tugma', () => {
     expect(days[0].events).toHaveLength(4);
   });
 
+  describe('ortiqcha bosilgan «Chiqish» — xato emas', () => {
+    const put = (date: string, time: string, status: CalcEvent['status']): CalcEvent => ({
+      ...ev(date, time, status),
+      manual: true,
+    });
+
+    it('svet o‘chib rahbar yopgan, keyin xodim o‘zi ham bosgan', () => {
+      const closed = [ev(D, '09:00:00', 'checkIn'), put(D, '20:00:00', 'checkOut')];
+      const { days, salary } = free([...closed, ev(D, '21:10:00', 'checkOut')]);
+      expect(days[0]).toMatchObject({ problem: null, pay: 137_500, lastOut: '20:00:00' });
+      expect(salary.total).toBe(137_500);
+      // ertaga faqat «Kirish» — har kungidek
+      const next = free([...closed, ev(NEXT, '09:00:00', 'checkIn'), ev(NEXT, '21:00:00', 'checkOut')]);
+      expect(next.days.map((day) => [day.pay, day.problem])).toEqual([
+        [137_500, null],
+        [150_000, null],
+      ]);
+      // tungi smena: ertalab bosgani yangi kunga xato bo'lib tushmaydi
+      const night = free([
+        ev(D, '20:00:00', 'checkIn'),
+        put(NEXT, '02:00:00', 'checkOut'),
+        ev(NEXT, '08:00:00', 'checkOut'),
+      ]);
+      expect(night.days.map((day) => [day.pay, day.problem])).toEqual([
+        [75_000, null],
+        [0, null],
+      ]);
+    });
+
+    it('terminaldagi «Chiqish» kechikib keldi — vaqti o‘shaniki, rahbarniki ortiqcha', () => {
+      const { days } = free([
+        ev(D, '09:00:00', 'checkIn'),
+        ev(D, '19:50:00', 'checkOut'),
+        put(D, '20:05:00', 'checkOut'),
+      ]);
+      expect(days[0]).toMatchObject({ problem: null, pay: 135_417, lastOut: '19:50:00' });
+    });
+
+    it('ertalab adashib «Chiqish», darhol «Kirish»', () => {
+      const { days } = free([
+        ev(D, '09:00:00', 'checkIn'),
+        ev(D, '21:00:00', 'checkOut'),
+        ev(NEXT, '08:58:00', 'checkOut'),
+        ev(NEXT, '08:59:00', 'checkIn'),
+        ev(NEXT, '20:59:00', 'checkOut'),
+      ]);
+      expect(days.map((day) => [day.pay, day.problem])).toEqual([
+        [150_000, null],
+        [150_000, null],
+      ]);
+    });
+
+    it('haqiqiy unutilgan «Kirish» — xatoligicha qoladi', () => {
+      const lunch = [ev(D, '09:00:00', 'checkIn'), ev(D, '13:00:00', 'checkOut')];
+      expect(free([...lunch, ev(D, '21:00:00', 'checkOut')]).days[0].problem).toBe('noIn');
+      expect(free([...lunch, put(D, '21:00:00', 'checkOut')]).days[0].problem).toBe('noIn');
+      const manual = [ev(D, '09:00:00', 'checkIn'), put(D, '20:00:00', 'checkOut')];
+      expect(free([...manual, ev(NEXT, '21:00:00', 'checkOut')]).days[1].problem).toBe('noIn');
+    });
+  });
+
   it('hisobdan chiqarilgan o‘tish — faqat ko‘rinadi', () => {
     const wrong = { ...ev(D, '12:00:00', 'checkOut'), ignored: true };
     const { days } = free([ev(D, '09:00:00', 'checkIn'), wrong, ev(D, '21:00:00', 'checkOut')]);

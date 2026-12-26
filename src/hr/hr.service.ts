@@ -7,19 +7,23 @@ import {
   type FindOptionsWhere,
   In,
   IsNull,
+  MoreThan,
+  MoreThanOrEqual,
   SelectQueryBuilder,
 } from 'typeorm';
 import { Branch } from '../branches/branch.entity';
 import { fail } from '../common/errors';
 import { pageParams, type Page } from '../common/pagination';
 import { Setting } from '../database/setting.entity';
-import { REST, type CalcResult } from '../domain/hr-attendance';
+import { dailyPlanSeconds, maxShiftSeconds, REST, type CalcResult } from '../domain/hr-attendance';
+import { workedSince, type MonthDue } from '../domain/hr-balance';
 import { calculateByTerms, type TermsPeriod } from '../domain/hr-terms';
-import { addDays, dateRange, isRealDate, localDate, monthBounds } from '../domain/hr-time';
+import { addDays, dateRange, isRealDate, localDate, monthBounds, toDate } from '../domain/hr-time';
 import {
   HR_EVENT_STATUSES,
   isOpening,
   type HrDayStatus,
+  type HrEventStatus,
   type HrPaymentType,
   type HrPayType,
 } from '../domain/hr-types';
@@ -40,6 +44,8 @@ import {
 const MAX_RANGE_DAYS = 400;
 /** Smena boshi shuncha kungacha qidiriladi — undan uzoq dam olmasdan ishlangan bo'lmaydi. */
 const LOOK_BACK = 60;
+/** Hisob-kitob shu kundan boshlab (`settings`, migratsiya yozadi) — undan oldingi kunlar puli tizimdan tashqarida. */
+export const BALANCE_FROM_KEY = 'hr_balance_from';
 
 /** Hisobga kiradigan ma'lumotlar — bir martada, xodim bo'yicha guruhlangan. */
 interface Context {
@@ -110,6 +116,19 @@ export function toEventView(event: HrEvent, staff: HrStaff) {
     ignored,
   };
 }
+
+/** Bosilmagan tugma: qaysi biri va qaysi vaqt oralig'ida bosilgan bo'lishi mumkin ([after] dan keyin, [before] gacha). */
+export interface HrMissedPunch {
+  status: HrEventStatus;
+  after: Date;
+  before: Date;
+  /** xodim hozir ishda (yoki endi kelgan) — «Hozir» deyish mumkin */
+  live: boolean;
+  /** kunlik haqda rejadagi soat (12) to'ladigan payt; hali to'lmagan bo'lsa — `null` */
+  fullAt: Date | null;
+}
+
+export type HrBalance = Awaited<ReturnType<HrService['balance']>>;
 
 /** Bitta xodimning bitta kuni: kelib-ketishi, ishlagan vaqti va puli. */
 export type HrDayItem = ReturnType<HrService['dayItem']>;
@@ -304,7 +323,7 @@ export class HrService {
           paid,
           bonus: sums.get(person.id)?.bonus ?? 0,
           debtTotal: debts.get(person.id)?.debt ?? 0,
-          toPay: salary.total - paid,
+          toPay: toPayOf(salary.total, paid, days),
         };
       })
       .sort((a, b) => byName(a.staff, b.staff));
@@ -350,7 +369,7 @@ export class HrService {
       this.payments({ staffId: id, month }),
       this.sums(null, null, id),
     ]);
-    const { salary } = this.compute(staff, context, from, to, false, payments.length > 0);
+    const { days, salary } = this.compute(staff, context, from, to, false, payments.length > 0);
     const sumOf = (...types: HrPaymentType[]) =>
       payments
         .filter((payment) => types.includes(payment.type))
@@ -363,8 +382,131 @@ export class HrService {
       bonus: sumOf('bonus'),
       debt: sumOf('debt'),
       debtTotal: debts.get(id)?.debt ?? 0,
-      toPay: salary.total - paid,
+      toPay: toPayOf(salary.total, paid, days),
       payments,
+    };
+  }
+
+  /**
+   * Hisob-kitob: xodimga [now] gacha qancha berish kerak — hisob boshlangan kundan ([BALANCE_FROM_KEY]) beri ishlagani
+   * (hozir ishda bo'lsa shu daqiqagacha) minus berilgan avans va oylik. Oxirgi hisob-kitobdan keyin 0 dan yig'iladi;
+   * yopilgan kun keyin tuzatilsa, farqi shu yerga qo'shiladi. Qat'iy oylikdagilarniki — yo'q ([payable]).
+   */
+  async balance(id: string, now = new Date()) {
+    const staff = await this.findStaff(id);
+    const today = localDate(now);
+    const setting = await this.em.findOneBy(Setting, { key: BALANCE_FROM_KEY });
+    const from = setting?.value ?? staff.addedAt;
+    const [context, payments, debts] = await Promise.all([
+      this.context([staff], from, today, now),
+      this.em.findBy(HrPayment, {
+        staffId: id,
+        type: In(['advance', 'salary']),
+        date: MoreThanOrEqual(from),
+      }),
+      this.sums(null, null, id),
+    ]);
+    const until = (context.events.get(id) ?? []).filter((event) => event.occurredAt <= now);
+    context.events.set(id, until);
+
+    const months: MonthDue[] = [];
+    const days: CalcResult['days'] = [];
+    for (let start = from; start <= today; start = addDays(monthBounds(start.slice(0, 7)).to, 1)) {
+      const month = start.slice(0, 7);
+      const end = monthBounds(month).to;
+      const result = this.compute(staff, context, start, end < today ? end : today, false);
+      const sum = (value: (day: CalcResult['days'][number]) => number) =>
+        result.days.reduce((total, day) => total + value(day), 0);
+      // oyning bir qismi qat'iy oylikda o'tgan bo'lsa — u kunlar bu yerga kirmaydi
+      const earned = result.days.some((day) => day.pay === null)
+        ? sum((day) => day.pay ?? 0) - result.salary.penaltyAmount
+        : result.salary.total;
+      const paid = payments
+        .filter((payment) => {
+          const paidFor = payment.date.slice(0, 7);
+          return paidFor === month || (end >= today && paidFor > month);
+        })
+        .reduce((total, payment) => total + payment.amount, 0);
+      months.push({ month, due: earned + sum((day) => day.openPay) - paid });
+      days.push(...result.days);
+    }
+
+    const since = payments.reduce<Date | null>(
+      (last, { settledAt }) => (settledAt && (!last || settledAt > last) ? settledAt : last),
+      null,
+    );
+    const sinceDate = since ? localDate(since) : from;
+    return {
+      /** kunlik / soatbay haq va stavkasi bor; aks holda summalar ma'nosiz */
+      payable: Boolean(staff.plan && staff.salary > 0),
+      from,
+      /** oxirgi hisob-kitob; `null` — hali bo'lmagan */
+      since,
+      ...workedSince(days, since, now),
+      /** shundan beri berilgan avans / oylik — [amount] dan ayrilgan */
+      advances: payments
+        .filter((payment) => !payment.settledAt && (!since || payment.createdAt > since))
+        .reduce((total, payment) => total + payment.amount, 0),
+      /** berish kerak; manfiy — ortiqcha berilgan */
+      amount: months.reduce((total, { due }) => total + due, 0),
+      months,
+      live: days.some((day) => day.openSeconds !== null),
+      /** tugma bosilmagan kunlar — puli to'liq kirmagan */
+      problems: days.filter((day) => day.problem && day.date >= sinceDate).map((day) => day.date),
+      debt: debts.get(id)?.debt ?? 0,
+    };
+  }
+
+  /**
+   * [date] kunida bosilmagan tugma (rahbar o'rniga qo'yishi uchun): hozir ishda yoki «Chiqish» siz ketgan — «Chiqish»,
+   * kelmagan yoki «Kirish» siz chiqqan — «Kirish». Qo'yadigan narsa bo'lmasa — `null`.
+   */
+  async missedPunch(id: string, date: string, now = new Date()): Promise<HrMissedPunch | null> {
+    const staff = await this.findStaff(id);
+    const context = await this.context([staff], date, date, now);
+    const item = this.dayItem(staff, context, date);
+    const events = (context.events.get(id) ?? []).filter((event) => !event.ignored);
+    const { plan } = termsOn(staff, context.pastTerms.get(id), date);
+    const maxShift = maxShiftSeconds(plan ?? null) * 1000;
+    /** [now] gacha, lekin keyingi o'tishdan oldin */
+    const beforeNext = (next: HrEvent | null | undefined, ...limits: number[]) =>
+      new Date(Math.min(now.getTime(), next ? next.occurredAt.getTime() - 1000 : Infinity, ...limits));
+
+    const unclosed =
+      item.segments.find((segment) => segment.state === 'open') ??
+      item.segments.filter((segment) => segment.state === 'noOut').at(-1);
+    if (unclosed?.in) {
+      const after = toDate(unclosed.in.date, unclosed.in.time);
+      const next = await this.em.findOne(HrEvent, {
+        where: { staffId: id, ignored: false, occurredAt: MoreThan(new Date(after.getTime() + 999)) },
+        order: { occurredAt: 'ASC' },
+      });
+      const before = beforeNext(next, after.getTime() + maxShift);
+      const left = plan?.payType === 'daily' ? dailyPlanSeconds(plan) - item.workSeconds : 0;
+      const fullAt = new Date(after.getTime() + left * 1000);
+      return {
+        status: unclosed.in.status === 'overtimeIn' ? 'overtimeOut' : 'checkOut',
+        after,
+        before,
+        live: unclosed.state === 'open',
+        fullAt: left > 0 && fullAt <= before ? fullAt : null,
+      };
+    }
+
+    const noIn = item.segments.find((segment) => segment.state === 'noIn')?.out;
+    const absent = item.segments.length === 0 && item.firstIn === null;
+    if (!noIn && (!absent || ['leave', 'dayOff', 'inactive', 'future'].includes(item.status))) return null;
+    const dayStart = toDate(date).getTime();
+    const end = noIn ? toDate(noIn.date, noIn.time).getTime() - 1000 : dayStart + 86_399_000;
+    const start = noIn ? end - maxShift : dayStart - 1000;
+    // tungi smenadan ertalab chiqqan odam keyin yana kelgan bo'lishi mumkin — oldingi o'tishidan keyin
+    const previous = events.filter((event) => event.occurredAt.getTime() <= end).at(-1);
+    return {
+      status: noIn?.status === 'overtimeOut' ? 'overtimeIn' : 'checkIn',
+      after: new Date(Math.max(start, previous?.occurredAt.getTime() ?? 0)),
+      before: beforeNext(null, end),
+      live: !noIn && date === localDate(now),
+      fullAt: null,
     };
   }
 
@@ -552,6 +694,15 @@ const leaveInPeriod = (from: string, to: string) => (leave: HrLeave) =>
   leave.type === 'days'
     ? leave.dateFrom! <= to && leave.dateTo! >= from
     : leave.date! >= from && leave.date! <= to;
+
+/**
+ * Berish kerak. Smena o'rtasida hisob-kitob qilingan bo'lsa, o'sha pul «Chiqish» bosilguncha oylikka kirmagan — hozir
+ * ishda turganining puli "ortiqcha berilgan" bo'lib ko'rinmasin.
+ */
+function toPayOf(total: number, paid: number, days: CalcResult['days']): number {
+  const left = total - paid;
+  return left < 0 ? Math.min(0, left + days.reduce((sum, day) => sum + day.openPay, 0)) : left;
+}
 
 /** [from] gacha ishdan bo'shagan. */
 const leftBefore = (staff: HrStaff, from: string): boolean =>

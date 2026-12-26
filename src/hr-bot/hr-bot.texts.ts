@@ -17,14 +17,13 @@ export type HrEventMode = (typeof HR_EVENT_MODES)[number];
 const TEXT = {
   uz: {
     managerAll:
-      "✅ Siz rahbar sifatida ulandingiz: hamma filial xodimlarining kelib-ketishi va to'lov xabarlari shu yerga keladi.{menu}\n\nBekor qilish: /stop",
+      "✅ Siz rahbar sifatida ulandingiz: hamma filial xodimlarining kelib-ketishi va to'lov xabarlari shu yerga keladi.{menu}",
     managerBranch:
-      "✅ Siz rahbar sifatida ulandingiz: {branch} — xodimlarning kelib-ketishi va to'lov xabarlari shu yerga keladi.{menu}\n\nBekor qilish: /stop",
-    already: 'ℹ️ Siz allaqachon ulangansiz ({scope}).{menu}\n\nBekor qilish: /stop',
+      "✅ Siz rahbar sifatida ulandingiz: {branch} — xodimlarning kelib-ketishi va to'lov xabarlari shu yerga keladi.{menu}",
+    already: 'ℹ️ Siz allaqachon ulangansiz ({scope}).{menu}',
     /** faqat shaxsiy chatda — guruhda menyu yo'q */
     menuHint: '\n\n📋 Kim ishda, qancha ishladi va puli — /menu',
-    menuCommand: 'Kim ishda va bugungi hisob',
-    stopCommand: 'Obunani bekor qilish',
+    menuCommand: 'Kim ishda, puli va hisob-kitob',
     menuFailed: "⚠️ Ma'lumotni olib bo'lmadi. Birozdan keyin qayta urinib ko'ring.",
     allBranches: 'hamma filial',
     invalidLink: "⚠️ Havola noto'g'ri yoki eskirgan. Administratordan yangi havola so'rang.",
@@ -37,13 +36,12 @@ const TEXT = {
   },
   ru: {
     managerAll:
-      '✅ Вы подключены как руководитель: сюда будут приходить приходы/уходы сотрудников всех филиалов и уведомления о выплатах.{menu}\n\nОтключиться: /stop',
+      '✅ Вы подключены как руководитель: сюда будут приходить приходы/уходы сотрудников всех филиалов и уведомления о выплатах.{menu}',
     managerBranch:
-      '✅ Вы подключены как руководитель: {branch} — сюда будут приходить приходы/уходы сотрудников и уведомления о выплатах.{menu}\n\nОтключиться: /stop',
-    already: 'ℹ️ Вы уже подключены ({scope}).{menu}\n\nОтключиться: /stop',
+      '✅ Вы подключены как руководитель: {branch} — сюда будут приходить приходы/уходы сотрудников и уведомления о выплатах.{menu}',
+    already: 'ℹ️ Вы уже подключены ({scope}).{menu}',
     menuHint: '\n\n📋 Кто на работе, сколько отработал и заработал — /menu',
-    menuCommand: 'Кто на работе и расчёт за сегодня',
-    stopCommand: 'Отменить подписку',
+    menuCommand: 'Кто на работе, суммы и расчёт',
     menuFailed: '⚠️ Не удалось получить данные. Попробуйте чуть позже.',
     allBranches: 'все филиалы',
     invalidLink: '⚠️ Ссылка неверная или устарела. Попросите у администратора новую.',
